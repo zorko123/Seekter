@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Nunito_Sans } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "sonner";
+import { Analytics } from "@vercel/analytics/next";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { ThemeProvider } from "@/components/theme-provider";
 import { SWRProvider } from "@/lib/swr/config";
@@ -49,6 +50,7 @@ export default function RootLayout({
             <AuthProvider>
               {children}
               <Toaster />
+              <Analytics />
             </AuthProvider>
           </SWRProvider>
         </ThemeProvider>
