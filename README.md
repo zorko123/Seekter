@@ -1,36 +1,52 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Seekter - Waitlist Landing Page
 
-## Getting Started
+AI-powered lead discovery platform - waitlist landing page.
 
-First, run the development server:
+## Setup
+
+### Environment Variables
+
+Create a `.env.local` file in the root directory with the following:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://gyxrimynoaffemanewdj.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd5eHJpbXlub2FmZmVtYW5ld2RqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjcwNDM3NjIsImV4cCI6MjA4MjYxOTc2Mn0.Zcz6-UaCoPNaogm2Abw4ZMb0iMyiU4i9jSPYiV1HX5k
+NEXT_PUBLIC_MAILERLITE_ACCOUNT_ID=your_account_id
+NEXT_PUBLIC_MAILERLITE_FORM_ID=your_form_id
+```
+
+### Installation
+
+```bash
+npm install
+```
+
+### Development
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### Build
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm run build
+npm start
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Features
 
-## Learn More
+- **Waitlist Signup**: MailerLite integration for collecting email subscriptions
+- **Responsive Design**: Mobile-first design with beautiful animations
+- **Theme Support**: Dark and light mode
 
-To learn more about Next.js, take a look at the following resources:
+## Tech Stack
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- **Framework**: Next.js 16 (App Router)
+- **UI**: shadcn/ui + Tailwind CSS
+- **Email**: MailerLite
+- **Language**: TypeScript
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Deployment
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+This app is configured for deployment on Vercel. All routes except the home page (`/`) are blocked and redirect to the home page.

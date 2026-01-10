@@ -1,0 +1,9 @@
+<svg
+  width="2321"
+  height="2500"
+  viewBox="2.5 2 930.6 999.9"
+  xmlns="http://www.w3.org/2000/svg"
+  fill="currentColor"
+>
+  <path d="m191.3 333.7c.3 358.2 0 332.8 5.2 363.3 ..."/>
+</svg>
