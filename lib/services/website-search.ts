@@ -78,7 +78,7 @@ async function searchWebsitesGooglePage(
   const query = [
     criteria.niche,
     criteria.city && `in ${criteria.city}`,
-    criteria.platform && criteria.platform !== "all" && `site:${getPlatformDomain(criteria.platform)}`,
+    criteria.platform && criteria.platform !== "Any" && `site:${getPlatformDomain(criteria.platform)}`,
   ]
     .filter(Boolean)
     .join(" ")
@@ -478,9 +478,9 @@ async function searchWebsitesGooglePage(
       // Determine if AI verified (AI passed AND score >= 80)
       const aiVerified = aiVerification.decision === "PASS" && scoringBreakdown.total >= 80
       
-      const leadData = {
+      const leadData: WebsiteLead = {
         id: `lead-${Date.now()}-${results.length}`,
-        source: "website",
+        source: "website" as const,
         businessName,
         websiteUrl: normalizedUrl,
         platform: detectedPlatform, // Use tech detector platform
@@ -695,7 +695,7 @@ async function analyzeWebsite(
       hasMetaDescription: false,
       hasOpenGraph: false,
       mobileFriendly: false,
-      loadSpeed: "unknown" as const,
+      loadSpeed: undefined,
     }
     
     // Check for contact info
@@ -715,10 +715,10 @@ async function analyzeWebsite(
     }
     
     // Check for maps listing (only if we have HTML)
-    const hasMapsListing = hasHtml && (
+    const hasMapsListing = hasHtml ? (
       /maps\.google|google.*maps|mapbox/i.test(html) || 
       /class=["'][^"']*map/i.test(html)
-    )
+    ) : false
     
     // Check for social presence (only if we have HTML)
     let hasSocialPresence = false
@@ -1256,7 +1256,7 @@ export async function searchWebsitesMock(
     const hasMapsListing = i % 3 === 0
     const hasSocialPresence = i % 4 === 0
     const isCustomDomain = true
-    const platform = (criteria.platform && criteria.platform !== "all" ? criteria.platform : platforms[i % platforms.length]) as WebsiteLead["platform"]
+    const platform = (criteria.platform && criteria.platform !== "Any" ? criteria.platform : platforms[i % platforms.length]) as WebsiteLead["platform"]
     
     const analysis = {
       platform,
@@ -1264,7 +1264,7 @@ export async function searchWebsitesMock(
         hasMetaDescription: i % 2 === 0,
         hasOpenGraph: i % 3 === 0,
         mobileFriendly: i % 4 !== 0,
-        loadSpeed: i % 3 === 0 ? "fast" : i % 3 === 1 ? "medium" : "slow",
+        loadSpeed: (i % 3 === 0 ? "fast" : i % 3 === 1 ? "medium" : "slow") as "fast" | "medium" | "slow",
       },
       hasContactInfo,
       hasBusinessKeywords,

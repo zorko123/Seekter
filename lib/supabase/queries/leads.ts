@@ -110,7 +110,7 @@ export async function saveLead(
     .select("id")
     .eq("user_id", userId)
   
-  if (lead.source === "website" && lead.websiteUrl) {
+  if (lead.source === "website" && "websiteUrl" in lead && lead.websiteUrl) {
     duplicateCheck = duplicateCheck.eq("website_url", lead.websiteUrl)
   } else {
     // For no-website leads, check by business name and location
@@ -197,16 +197,19 @@ export async function saveSearchResults(
     let existingId = ""
     let reason = ""
 
-    if (lead.source === "website" && lead.websiteUrl) {
-      const normalizedDomain = normalizeDomain(lead.websiteUrl)
-      const existingLeadId = websiteUrlMap.get(normalizedDomain)
-      if (existingLeadId) {
-        isDuplicate = true
-        existingId = existingLeadId
-        reason = `Duplicate website: ${normalizedDomain}`
-      } else {
-        // Add to map to prevent duplicates within the same batch
-        websiteUrlMap.set(normalizedDomain, "pending")
+    if (lead.source === "website" && "websiteUrl" in lead) {
+      const websiteUrl = (lead as WebsiteLead).websiteUrl
+      if (websiteUrl) {
+        const normalizedDomain = normalizeDomain(websiteUrl)
+        const existingLeadId = websiteUrlMap.get(normalizedDomain)
+        if (existingLeadId) {
+          isDuplicate = true
+          existingId = existingLeadId
+          reason = `Duplicate website: ${normalizedDomain}`
+        } else {
+          // Add to map to prevent duplicates within the same batch
+          websiteUrlMap.set(normalizedDomain, "pending")
+        }
       }
     } else if (lead.source === "no-website") {
       const key = `${lead.businessName.toLowerCase().trim()}|${lead.location.toLowerCase().trim()}`
@@ -546,11 +549,12 @@ function transformLeadToDB(
     result_source: resultSource,
   }
 
-  if (lead.source === "website") {
-    base.website_url = lead.websiteUrl
-    base.platform = lead.platform
-    base.quality_signals = lead.qualitySignals || null
-    base.technologies = lead.technologies || null // Add technologies
+  if (lead.source === "website" && "websiteUrl" in lead) {
+    const websiteLead = lead as WebsiteLead
+    base.website_url = websiteLead.websiteUrl
+    base.platform = websiteLead.platform
+    base.quality_signals = websiteLead.qualitySignals || null
+    base.technologies = websiteLead.technologies || null // Add technologies
     // AI Verification fields
     base.ai_verified = lead.aiVerified || false
     base.ai_decision = lead.aiDecision || null
@@ -561,20 +565,21 @@ function transformLeadToDB(
     base.confidence_tier = lead.confidenceTier || null
     base.scoring_breakdown = lead.scoringBreakdown || null
   } else {
-    base.address = lead.address
-    base.reviews_count = lead.reviewsCount || null
-    base.rating = lead.rating || null
-    base.website = lead.website || null
-    base.online_presence = lead.onlinePresence || null
+    const noWebsiteLead = lead as NoWebsiteLead
+    base.address = noWebsiteLead.address
+    base.reviews_count = noWebsiteLead.reviewsCount || null
+    base.rating = noWebsiteLead.rating || null
+    base.website = noWebsiteLead.website || null
+    base.online_presence = noWebsiteLead.onlinePresence || null
     // AI Verification fields (for no-website leads)
-    base.ai_verified = lead.aiVerified || false
-    base.ai_decision = lead.aiDecision || null
-    base.ai_reason = lead.aiReason || null
-    base.ai_confidence = lead.aiConfidence || null
-    const score = lead.confidenceScore || lead.opportunityScore
+    base.ai_verified = noWebsiteLead.aiVerified || false
+    base.ai_decision = noWebsiteLead.aiDecision || null
+    base.ai_reason = noWebsiteLead.aiReason || null
+    base.ai_confidence = noWebsiteLead.aiConfidence || null
+    const score = noWebsiteLead.confidenceScore || noWebsiteLead.opportunityScore
     base.confidence_score = score ? Math.min(100, score) : null
-    base.confidence_tier = lead.confidenceTier || null
-    base.scoring_breakdown = lead.scoringBreakdown || null
+    base.confidence_tier = noWebsiteLead.confidenceTier || null
+    base.scoring_breakdown = noWebsiteLead.scoringBreakdown || null
   }
 
   return base

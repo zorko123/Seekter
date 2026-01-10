@@ -596,7 +596,7 @@ export default function RejectedLeadsPage() {
                         <TableCell>
                           <div className="flex flex-wrap gap-1 max-w-[100px]">
                             {lead.tags && lead.tags.length > 0 ? (
-                              lead.tags.slice(0, 2).map((tag) => (
+                              lead.tags.slice(0, 2).map((tag: string) => (
                                 <Badge key={tag} variant="outline" className="text-xs">
                                   {tag}
                                 </Badge>

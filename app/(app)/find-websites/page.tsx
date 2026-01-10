@@ -125,9 +125,9 @@ export default function FindWebsitesPage() {
     if (swrResults) {
       // Only sync if SWR results actually changed (compare by IDs to avoid infinite loops)
       const prevIds = prevSwrResultsRef.current 
-        ? new Set(prevSwrResultsRef.current.map(r => r.id))
-        : new Set()
-      const swrIds = new Set(swrResults.map(r => r.id))
+        ? new Set<string>(prevSwrResultsRef.current.map(r => r.id))
+        : new Set<string>()
+      const swrIds = new Set<string>(swrResults.map(r => r.id))
       const idsMatch = prevIds.size === swrIds.size && 
         Array.from(prevIds).every(id => swrIds.has(id))
       

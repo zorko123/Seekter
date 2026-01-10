@@ -99,7 +99,7 @@ export interface BaseLead {
   aiConfidence?: number; // 0-1
   confidenceScore?: number; // 0-100 (total scoring)
   confidenceTier?: ConfidenceTier;
-  scoringBreakdown?: ScoringBreakdown;
+  scoringBreakdown?: ScoringBreakdown | ClientScoringBreakdown;
   // Rejection tracking
   isRejected?: boolean;
   rejectionReason?: string;

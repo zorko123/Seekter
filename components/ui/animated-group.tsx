@@ -115,14 +115,30 @@ function AnimatedGroup({
   const containerVariants = variants?.container || selectedVariants.container;
   const itemVariants = variants?.item || selectedVariants.item;
 
-  const MotionComponent = React.useMemo(
-    () => motion.create(as as keyof JSX.IntrinsicElements),
-    [as]
-  );
-  const MotionChild = React.useMemo(
-    () => motion.create(asChild as keyof JSX.IntrinsicElements),
-    [asChild]
-  );
+  // Use motion.div as default, or the specified element type
+  const MotionComponent = (as === 'div' || !as) ? motion.div : 
+    (as === 'section' ? motion.section :
+    (as === 'article' ? motion.article :
+    (as === 'nav' ? motion.nav :
+    (as === 'header' ? motion.header :
+    (as === 'footer' ? motion.footer :
+    (as === 'main' ? motion.main :
+    (as === 'aside' ? motion.aside :
+    (as === 'ul' ? motion.ul :
+    (as === 'ol' ? motion.ol :
+    (as === 'li' ? motion.li : motion.div))))))))));
+
+  const MotionChild = (asChild === 'div' || !asChild) ? motion.div :
+    (asChild === 'section' ? motion.section :
+    (asChild === 'article' ? motion.article :
+    (asChild === 'nav' ? motion.nav :
+    (asChild === 'header' ? motion.header :
+    (asChild === 'footer' ? motion.footer :
+    (asChild === 'main' ? motion.main :
+    (asChild === 'aside' ? motion.aside :
+    (asChild === 'ul' ? motion.ul :
+    (asChild === 'ol' ? motion.ol :
+    (asChild === 'li' ? motion.li : motion.div))))))))));
 
   return (
     <MotionComponent

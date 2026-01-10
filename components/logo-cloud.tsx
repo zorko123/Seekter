@@ -75,13 +75,7 @@ export const LogoCloud = () => {
                                             style={{ color: 'currentColor' }}
                                             dangerouslySetInnerHTML={{ __html: logo.svg }}
                                         />
-                                    ) : (
-                                        <img
-                                            src={logo.src}
-                                            alt={`${logo.name} Logo`}
-                                            className={`h-8 w-auto max-w-[120px] object-contain ${logo.useImg && isDark ? 'brightness-0 invert' : logo.useImg ? 'brightness-0' : ''}`}
-                                        />
-                                    )}
+                                    ) : null}
                                 </div>
                             ))}
                         </InfiniteSlider>

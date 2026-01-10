@@ -320,7 +320,7 @@ export async function searchClientsGoogleMaps(
         addRejectedClientLead({
           businessName,
           websiteUrl: place.websiteUri || null,
-          rejectionReason: filterResult.reason,
+          rejectionReason: filterResult.reason || 'Filtered by URL filter',
           rejectionStage: 'url_filter',
         })
         continue
