@@ -27,6 +27,9 @@
 # local / IDE (do not deploy)
 .cursor/
 3images/
+newsection/
+docs/
+supabase/migrations/
 
 # debug
 npm-debug.log*
