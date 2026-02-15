@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/outreach/check-followups",
+      "schedule": "0 2 * * *"
+    }
+  ]
+}

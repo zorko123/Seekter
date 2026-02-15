@@ -5,6 +5,7 @@ export interface UserSettings {
   defaultPlatform: string | null
   aiTone: string
   aiFocusArea: string
+  aiServiceExpertise?: string | null
   aiModel?: string
   searchHistoryAutoDeleteDays?: number | null // null means "never"
 }

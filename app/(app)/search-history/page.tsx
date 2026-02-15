@@ -1,8 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { History, RefreshCw, Globe, Users } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { History, Globe, Users } from "lucide-react"
 import {
   Accordion,
   AccordionContent,
@@ -94,11 +93,6 @@ export default function SearchHistoryPage() {
     })
   }
 
-  const handleRerun = (searchId: string) => {
-    // TODO: Implement re-run functionality
-    console.log("Re-running search:", searchId)
-  }
-
   // Group searches by date
   const displayHistory = history.length > 0 ? history : []
   const groupedHistory = displayHistory.reduce((acc, search) => {
@@ -114,7 +108,7 @@ export default function SearchHistoryPage() {
     <div className="flex flex-1 flex-col gap-6 p-4 md:p-6">
       <div className="flex flex-col gap-2">
         <h1 className="text-2xl font-bold">Search History</h1>
-        <p className="text-muted-foreground">View and re-run your previous searches</p>
+        <p className="text-muted-foreground">View your previous searches</p>
       </div>
 
       {isLoading ? (
@@ -231,14 +225,6 @@ export default function SearchHistoryPage() {
                                     </p>
                                   </div>
                                 </div>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => handleRerun(search.id)}
-                                >
-                                  <RefreshCw className="mr-2 h-4 w-4" />
-                                  Re-run
-                                </Button>
                               </div>
 
                               <Separator />

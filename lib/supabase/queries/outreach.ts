@@ -31,6 +31,7 @@ export async function createOutreachEvent(
       next_follow_up: event.nextFollowUp || null,
       outcome: event.outcome || null,
       notes: event.notes || null,
+      followup_notification_sent: false, // Reset notification flag for new follow-ups
     })
     .select()
     .single()
@@ -51,6 +52,8 @@ export async function updateOutreachEvent(
   // Handle nextFollowUp: if undefined, set to null to clear it; if defined, use the value
   if (updates.nextFollowUp !== undefined) {
     updateData.next_follow_up = updates.nextFollowUp || null
+    // Reset notification flag when follow-up date changes
+    updateData.followup_notification_sent = false
   }
   if (updates.outcome !== undefined) {
     updateData.outcome = updates.outcome || null

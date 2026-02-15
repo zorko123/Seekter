@@ -40,8 +40,11 @@ export async function POST(request: NextRequest) {
   try {
     const userId = await requireAuthServer()
     const supabase = await createServerClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    const userEmail = user?.email || null
+    
     const body = await request.json()
-    const { results, resultSource } = body
+    const { results, resultSource, searchNiche, searchCity } = body
 
     if (!resultSource || !["find-websites", "find-clients"].includes(resultSource)) {
       return NextResponse.json(
@@ -60,8 +63,16 @@ export async function POST(request: NextRequest) {
     // Clear existing results for this source
     await clearSearchResults(userId, resultSource, supabase)
 
-    // Save new results
-    const savedResults = await saveSearchResults(userId, results, resultSource, supabase)
+    // Save new results (duplicates will be filtered and saved to rejected_leads)
+    const savedResults = await saveSearchResults(
+      userId, 
+      results, 
+      resultSource, 
+      supabase,
+      userEmail,
+      searchNiche || null,
+      searchCity || null
+    )
 
     return NextResponse.json({ results: savedResults })
   } catch (error: any) {

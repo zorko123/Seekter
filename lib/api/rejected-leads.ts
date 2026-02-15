@@ -6,6 +6,7 @@ export interface RejectedLeadWithDetails extends RejectedLead {
   searchNiche?: string
   searchCity?: string
   userId?: string
+  userName?: string
   userEmail?: string
 }
 
@@ -106,28 +107,35 @@ export async function clearRejectedLeads(): Promise<void> {
 // Stats types
 export interface RejectedLeadsStats {
   total: number
+  duplicate: number
   byStage: {
     url_filter: number
     html_filter: number
     contact_filter: number
     ai_filter: number
     score_filter: number
+    duplicate: number
   }
 }
 
 export function calculateRejectedLeadsStats(leads: RejectedLeadWithDetails[]): RejectedLeadsStats {
   const stats: RejectedLeadsStats = {
     total: leads.length,
+    duplicate: 0,
     byStage: {
       url_filter: 0,
       html_filter: 0,
       contact_filter: 0,
       ai_filter: 0,
       score_filter: 0,
+      duplicate: 0,
     },
   }
   
   for (const lead of leads) {
+    if ((lead.rejectionStage as string) === "duplicate") {
+      stats.duplicate++
+    }
     if (lead.rejectionStage in stats.byStage) {
       stats.byStage[lead.rejectionStage as keyof typeof stats.byStage]++
     }

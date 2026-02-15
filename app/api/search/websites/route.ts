@@ -2,8 +2,12 @@ import { NextRequest, NextResponse } from "next/server"
 import { requireAuthServer, getErrorStatus } from "@/lib/auth/helpers"
 import { createServerClient } from "@/lib/supabase/server"
 import { saveSearchRun } from "@/lib/supabase/queries/search-runs"
-import { searchWebsitesGoogle, searchWebsitesMock, getRejectedLeadsBuffer, clearRejectedLeadsBuffer } from "@/lib/services/website-search"
+import { searchWebsitesGoogle, getRejectedLeadsBuffer, clearRejectedLeadsBuffer } from "@/lib/services/website-search"
+import { NoLeadsFoundError } from "@/lib/services/client-search"
 import { getUserSettings } from "@/lib/supabase/queries/settings"
+import { checkCanPerformAction } from "@/lib/subscription/check"
+import { incrementUsage } from "@/lib/subscription/increment-usage"
+import { saveSearchResults } from "@/lib/supabase/queries/leads"
 import type { SearchCriteria, WebsiteLead } from "@/lib/seekter/types"
 
 interface SearchResult {
@@ -11,34 +15,32 @@ interface SearchResult {
   rejectedLeads: any[]
 }
 
-async function searchWebsites(criteria: SearchCriteria, aiModel?: string): Promise<SearchResult> {
-  // Check if we have API keys configured
+async function searchWebsites(criteria: SearchCriteria, aiModel?: string, maxApiCallsPerScan?: number | null): Promise<SearchResult & { apiCallsUsed: number }> {
   const googleApiKey = process.env.NEXT_PUBLIC_GOOGLE_SEARCH_API_KEY
   const googleEngineId = process.env.NEXT_PUBLIC_GOOGLE_SEARCH_ENGINE_ID
   const openaiApiKey = process.env.OPENAI_API_KEY
 
-  // Use real API if keys are available, otherwise use mock
-  if (googleApiKey && googleEngineId) {
-    try {
-      const results = await searchWebsitesGoogle(criteria, {
-        apiKey: googleApiKey,
-        engineId: googleEngineId,
-        openaiApiKey,
-        aiModel,
-      })
-      const rejectedLeads = getRejectedLeadsBuffer()
-      return { results, rejectedLeads }
-    } catch (error) {
-      console.error("Error with Google Search API, falling back to mock:", error)
-      // Fall back to mock on error
-      const results = await searchWebsitesMock(criteria)
-      return { results, rejectedLeads: [] }
-    }
+  if (!googleApiKey || !googleEngineId) {
+    throw new Error("Search is not configured. Missing API key.")
   }
 
-  // Use mock data if no API keys
-  const results = await searchWebsitesMock(criteria)
-  return { results, rejectedLeads: [] }
+  try {
+    const { results, apiCallsUsed } = await searchWebsitesGoogle(criteria, {
+      apiKey: googleApiKey,
+      engineId: googleEngineId,
+      openaiApiKey,
+      aiModel,
+      maxApiCallsPerScan: maxApiCallsPerScan || undefined,
+    })
+    const rejectedLeads = getRejectedLeadsBuffer()
+    return { results, rejectedLeads, apiCallsUsed }
+  } catch (error: any) {
+    if (error instanceof NoLeadsFoundError || error.name === "NoLeadsFoundError") {
+      throw error
+    }
+    console.error("Search websites error:", error)
+    throw new Error("Search failed. Please try again later.")
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -48,6 +50,34 @@ export async function POST(request: NextRequest) {
     const body = await request.json()
     const criteria = body as SearchCriteria
 
+    // Check subscription and usage limits
+    const scanCheck = await checkCanPerformAction(userId, "website_scan")
+    if (!scanCheck.allowed) {
+      return NextResponse.json(
+        { error: scanCheck.reason || "Usage limit exceeded", upgradeRequired: true },
+        { status: 403 }
+      )
+    }
+
+    // Get subscription status to check max leads per scan
+    const { getSubscriptionStatus } = await import("@/lib/subscription/check")
+    const subscriptionStatus = await getSubscriptionStatus(userId)
+    
+    // Validate maxResults doesn't exceed plan limit (skip for admins/unlimited)
+    const maxResults = criteria.maxResults || 10
+    if (
+      subscriptionStatus.limits.websiteMaxLeadsPerScan !== Infinity &&
+      maxResults > subscriptionStatus.limits.websiteMaxLeadsPerScan
+    ) {
+      return NextResponse.json(
+        { 
+          error: `Your plan allows a maximum of ${subscriptionStatus.limits.websiteMaxLeadsPerScan} leads per scan. Please upgrade to increase this limit.`,
+          upgradeRequired: true 
+        },
+        { status: 403 }
+      )
+    }
+
     // Get user email for rejected leads (admin tracking)
     const { data: { user } } = await supabase.auth.getUser()
     const userEmail = user?.email || null
@@ -56,13 +86,113 @@ export async function POST(request: NextRequest) {
     const settings = await getUserSettings(userId, supabase)
     const aiModel = settings?.aiModel || "auto"
 
-    // Perform search with AI filtering
-    const { results, rejectedLeads } = await searchWebsites(criteria, aiModel)
+    // Get max API calls per scan from subscription
+    const maxApiCallsPerScan = subscriptionStatus.limits.websiteMaxApiCallsPerScan === Infinity 
+      ? null 
+      : subscriptionStatus.limits.websiteMaxApiCallsPerScan
+
+    // Target number of non-duplicate leads to find
+    const targetLeads = maxResults
+    let allSavedLeads: WebsiteLead[] = []
+    let totalDuplicateCount = 0
+    let totalRejectedLeads: any[] = []
+    let searchCriteria = { ...criteria }
+    let remainingApiCalls = maxApiCallsPerScan || 10 // Track remaining API calls available (respect plan limit)
+    let hasMoreResults = true
+
+    // Loop until we have enough non-duplicate leads or hit limits
+    let consecutiveDuplicateSearches = 0
+    const maxConsecutiveDuplicates = 3 // Stop if we get 3 searches in a row with all duplicates
+    
+    while (allSavedLeads.length < targetLeads && hasMoreResults && remainingApiCalls > 0) {
+      // Calculate how many more leads we need
+      const remainingNeeded = targetLeads - allSavedLeads.length
+      searchCriteria.maxResults = Math.max(remainingNeeded, 5) // Search for at least 5 to avoid too many small searches
+
+      // Allow the inner search to use as many API calls as needed (up to plan limit) to fill remainingNeeded leads
+      const apiCallsForThisSearch = remainingApiCalls
+
+      // Perform search with AI filtering (uses up to apiCallsForThisSearch calls to get remainingNeeded leads)
+      const { results, rejectedLeads, apiCallsUsed } = await searchWebsites(searchCriteria, aiModel, apiCallsForThisSearch)
+      
+      // Deduct actual API calls used from remaining budget
+      remainingApiCalls -= apiCallsUsed
+      totalRejectedLeads.push(...rejectedLeads)
+
+      if (results.length === 0) {
+        hasMoreResults = false
+        break
+      }
+
+      // Save results (this filters duplicates against user's existing leads)
+      const savedResults = await saveSearchResults(
+        userId,
+        results,
+        "find-websites",
+        supabase,
+        userEmail,
+        criteria.niche || null,
+        criteria.city || null
+      )
+
+      // Track duplicates
+      const duplicateCount = results.length - savedResults.length
+      totalDuplicateCount += duplicateCount
+
+      // Add saved leads to our collection
+      allSavedLeads.push(...(savedResults as WebsiteLead[]))
+
+      // Only assume no more results when this batch returned nothing (inner search already used its allowed API calls)
+      if (results.length === 0) {
+        hasMoreResults = false
+      }
+
+      // If all results were duplicates, increment counter
+      if (savedResults.length === 0 && results.length > 0) {
+        consecutiveDuplicateSearches++
+        if (consecutiveDuplicateSearches >= maxConsecutiveDuplicates) {
+          // Too many consecutive duplicate searches, likely all remaining results are duplicates
+          console.log(`[Search] Stopping after ${consecutiveDuplicateSearches} consecutive searches with all duplicates`)
+          break
+        }
+        continue
+      } else {
+        // Reset counter if we got at least one new lead
+        consecutiveDuplicateSearches = 0
+      }
+      
+      // Stop if we've used all API calls
+      if (remainingApiCalls <= 0) {
+        console.log(`[Search] Reached API call limit, stopping search`)
+        break
+      }
+    }
+
+    // If no leads were saved after all the searching, throw error
+    if (allSavedLeads.length === 0) {
+      const maxApiCallsUsed = maxApiCallsPerScan || 10
+      const reason = remainingApiCalls <= 0
+        ? `exhausted ${maxApiCallsUsed} API calls`
+        : totalRejectedLeads.length > 0 || totalDuplicateCount > 0
+        ? `all results were filtered, rejected, or duplicates`
+        : `no results found`
+      throw new NoLeadsFoundError(
+        `No leads found after ${reason}. Please adjust your search criteria or navigate to lead navigation.`
+      )
+    }
+
+    // Increment usage counters
+    await incrementUsage(userId, "website_scan", 1)
+    
+    // Count only good leads (not rejected) for usage tracking
+    const goodLeadsCount = allSavedLeads.length
+    if (goodLeadsCount > 0) {
+      await incrementUsage(userId, "website_leads", goodLeadsCount)
+    }
 
     // Save search run
     // Only include lead IDs that are valid UUIDs (leads saved to database)
-    // Mock results have temporary string IDs, so we'll save an empty array
-    const leadIds = results
+    const leadIds = allSavedLeads
       .map((lead) => lead.id)
       .filter((id) => {
         // Check if it's a valid UUID format
@@ -71,13 +201,13 @@ export async function POST(request: NextRequest) {
       })
     
     // Pass actual results count (not just saved lead IDs count)
-    await saveSearchRun(userId, "website", criteria, leadIds, results.length, supabase)
+    await saveSearchRun(userId, "website", criteria, leadIds, allSavedLeads.length, supabase)
 
     // Save rejected leads to database for analytics
-    if (rejectedLeads.length > 0) {
-      console.log(`[Rejected Leads] Attempting to save ${rejectedLeads.length} rejected leads`)
+    if (totalRejectedLeads.length > 0) {
+      console.log(`[Rejected Leads] Attempting to save ${totalRejectedLeads.length} rejected leads`)
       
-      const rejectedLeadsData = rejectedLeads
+      const rejectedLeadsData = totalRejectedLeads
         .filter((lead) => {
           // Ensure we only save leads with valid rejection reasons
           if (!lead.rejectionReason || lead.rejectionReason.trim() === '') {
@@ -110,22 +240,30 @@ export async function POST(request: NextRequest) {
         console.error("[Rejected Leads] Error details:", JSON.stringify(insertError, null, 2))
         // Don't fail the whole request if rejected leads fail to save
       } else {
-        console.log(`[Rejected Leads] Successfully saved ${data?.length || rejectedLeads.length} rejected leads to database`)
+        console.log(`[Rejected Leads] Successfully saved ${data?.length || totalRejectedLeads.length} rejected leads to database`)
       }
     } else {
       console.log("[Rejected Leads] No rejected leads to save")
     }
 
     return NextResponse.json({ 
-      results,
-      rejectedCount: rejectedLeads.length 
+      results: allSavedLeads,
+      rejectedCount: totalRejectedLeads.length,
+      duplicateCount: totalDuplicateCount
     })
   } catch (error: any) {
     console.error("Search websites error:", error)
-    return NextResponse.json(
-      { error: error.message || "Failed to search websites" },
-      { status: getErrorStatus(error) }
-    )
+
+    if (error instanceof NoLeadsFoundError || error.name === "NoLeadsFoundError") {
+      return NextResponse.json(
+        { error: error.message, isNoLeadsFound: true },
+        { status: 404 }
+      )
+    }
+
+    const message = error.message || "Failed to search websites"
+    const status = message.includes("Search is not configured") ? 503 : getErrorStatus(error)
+    return NextResponse.json({ error: message }, { status })
   }
 }
 

@@ -11,9 +11,9 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams
 
     const filters = {
-      source: searchParams.get("source") as "website" | "no-website" | undefined,
+      source: searchParams.get("source") as "website" | "client" | undefined,
       status: searchParams.get("status") || undefined,
-      searchQuery: searchParams.get("q") || undefined,
+      searchQuery: searchParams.get("searchQuery") || searchParams.get("q") || undefined,
     }
 
     // Only return saved leads (not search results)

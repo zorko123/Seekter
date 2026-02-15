@@ -1,7 +1,8 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
-import { Search, Save, Tag, Copy, Star, CheckSquare, Square, Trash2, Sparkles, AlertCircle } from "lucide-react"
+import { useState, useEffect, useRef, Suspense } from "react"
+import { useSearchParams } from "next/navigation"
+import { Search, Save, Tag, Copy, Star, CheckSquare, Square, Trash2, Sparkles, Loader2, Info } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -40,16 +41,24 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { LeadDetailDrawer } from "@/components/app/LeadDetailDrawer"
 import { SavedSearches } from "@/components/app/SavedSearches"
+import { Pagination } from "@/components/app/Pagination"
 import { ConfirmDialog } from "@/components/app/ConfirmDialog"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { searchClients } from "@/lib/api/search"
 import { updateLead, bulkUpdateLeads, bulkDeleteLeads } from "@/lib/api/leads"
-import { saveSearchResults, saveResultAsLead } from "@/lib/api/search-results"
+import { saveResultAsLead } from "@/lib/api/search-results"
 import { generateAiInsight, bulkGenerateAiInsights } from "@/lib/api/ai-insights"
+import { getSubscriptionStatus } from "@/lib/api/subscription"
 import { useSettings, useSearchResults } from "@/lib/swr/hooks"
 import { showToast } from "@/lib/utils/toast"
-import type { NoWebsiteLead, SavedSearch, SearchCriteria, LeadStatus } from "@/lib/seekter/types"
+import { toast } from "sonner"
+import { createNotification } from "@/lib/api/notifications"
+import Link from "next/link"
+import type { ClientLead, SavedSearch, SearchCriteria, LeadStatus } from "@/lib/seekter/types"
 
-export default function FindClientsPage() {
+function FindClientsContent() {
+  const searchParams = useSearchParams()
+  
   // Use SWR for settings and search results - cached and deduplicated
   const { settings } = useSettings()
   const { results: swrResults, isLoading: isLoadingResults, mutate: mutateResults } = useSearchResults("find-clients")
@@ -58,16 +67,28 @@ export default function FindClientsPage() {
   const defaultMaxResultsRef = useRef(20)
   const initializedRef = useRef(false)
   const settingsInitializedRef = useRef(false)
-  const prevSwrResultsRef = useRef<NoWebsiteLead[] | undefined>(undefined)
+  const prevSwrResultsRef = useRef<ClientLead[] | undefined>(undefined)
   
   const [niche, setNiche] = useState("")
+  
+  // Read niche from URL query parameter
+  useEffect(() => {
+    const nicheParam = searchParams.get("niche")
+    if (nicheParam) {
+      setNiche(decodeURIComponent(nicheParam))
+    }
+  }, [searchParams])
   const [city, setCity] = useState("")
-  const [maxResults, setMaxResults] = useState(20)
+  // Initialize from settings if available (SWR cache), otherwise will be set when settings load
+  const [maxResults, setMaxResults] = useState<number>(() => {
+    return settings?.defaultMaxResults ? Math.min(10, settings.defaultMaxResults) : 10
+  })
+  const [maxAllowedResults, setMaxAllowedResults] = useState<number | null>(null)
   const [onlinePresence, setOnlinePresence] = useState<string>("all")
   const [isSearching, setIsSearching] = useState(false)
-  const [results, setResults] = useState<NoWebsiteLead[]>([])
+  const [results, setResults] = useState<ClientLead[]>([])
   const [selectedResults, setSelectedResults] = useState<Set<string>>(new Set())
-  const [selectedLead, setSelectedLead] = useState<NoWebsiteLead | null>(null)
+  const [selectedLead, setSelectedLead] = useState<ClientLead | null>(null)
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [isBulkTagDialogOpen, setIsBulkTagDialogOpen] = useState(false)
   const [isBulkStatusDialogOpen, setIsBulkStatusDialogOpen] = useState(false)
@@ -76,16 +97,57 @@ export default function FindClientsPage() {
   const [generatingInsightFor, setGeneratingInsightFor] = useState<string | null>(null)
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
+  
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1)
+  const [rowsPerPage, setRowsPerPage] = useState(10)
+  
+  // Reset to page 1 when results change
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [results.length])
+
+  // Load subscription limits and type
+  // Note: Client page always max 10 for all plans (except admin)
+  const [subscriptionType, setSubscriptionType] = useState<string | null>(null)
+  const [isAdmin, setIsAdmin] = useState(false)
+  useEffect(() => {
+    const loadLimits = async () => {
+      try {
+        const subscriptionData = await getSubscriptionStatus()
+        const userIsAdmin = subscriptionData.subscription.isAdmin || false
+        const clientMax = subscriptionData.limits.clientMaxLeadsPerScan
+        const maxAllowed = userIsAdmin ? null : (clientMax === null || clientMax === Infinity ? 10 : Math.min(10, clientMax))
+        setMaxAllowedResults(maxAllowed)
+        setSubscriptionType(subscriptionData.subscription.type)
+        setIsAdmin(userIsAdmin)
+        // Don't override maxResults here - let settings initialization handle it
+      } catch (error) {
+        console.error("Failed to load subscription limits:", error)
+      }
+    }
+    loadLimits()
+  }, [])
 
   // Update settings only once when first loaded
+  // This should run after limits are loaded to use the saved value
   useEffect(() => {
-    if (settings && !settingsInitializedRef.current) {
+    if (settings && !settingsInitializedRef.current && subscriptionType !== null) {
       settingsInitializedRef.current = true
-      const cappedValue = Math.min(20, settings.defaultMaxResults)
-      defaultMaxResultsRef.current = cappedValue
-      setMaxResults(cappedValue)
+      if (isAdmin) {
+        // Admin: use saved value or default to 20 (unlimited)
+        const savedValue = settings.defaultMaxResults || 20
+        defaultMaxResultsRef.current = savedValue
+        setMaxResults(savedValue)
+      } else {
+        // All plans: use saved value from settings, but cap at 10 for client page
+        const savedValue = settings.defaultMaxResults || 10
+        const cappedValue = Math.min(10, Math.max(1, savedValue))
+        defaultMaxResultsRef.current = cappedValue
+        setMaxResults(cappedValue)
+      }
     }
-  }, [settings])
+  }, [settings, isAdmin, subscriptionType])
 
   // Sync results with SWR cache (updates when cache is revalidated)
   useEffect(() => {
@@ -99,8 +161,8 @@ export default function FindClientsPage() {
         Array.from(prevIds).every(id => swrIds.has(id))
       
       if (!idsMatch) {
-        setResults(swrResults as NoWebsiteLead[])
-        prevSwrResultsRef.current = swrResults as NoWebsiteLead[]
+        setResults(swrResults as ClientLead[])
+        prevSwrResultsRef.current = swrResults as ClientLead[]
       }
       initializedRef.current = true
     }
@@ -109,35 +171,82 @@ export default function FindClientsPage() {
   const handleSearch = async () => {
     setIsSearching(true)
     setSelectedResults(new Set())
+    
+    // Show loading notification
+    const loadingToast = toast.loading("Please wait, searching for leads...", {
+      duration: Infinity,
+    })
+    
     try {
+      // Enforce plan-based max results
+      const maxAllowed = maxAllowedResults || 20
+      const finalMaxResults = Math.min(maxAllowed, maxResults)
+      
       const criteria: SearchCriteria = {
         niche: niche || undefined,
         city: city || undefined,
-        maxResults: Math.min(20, maxResults),
+        maxResults: finalMaxResults,
         onlinePresence: onlinePresence !== "all" ? onlinePresence : undefined,
       }
-      // Search for clients
-      const searchResults = await searchClients(criteria)
-      
-      // Save results to Supabase
-      const savedResults = await saveSearchResults(searchResults, "find-clients")
-      setResults(savedResults as NoWebsiteLead[])
-      
-      // Count duplicates
-      const duplicateCount = savedResults.filter(lead => lead.tags?.includes("duplicate")).length
-      const newCount = savedResults.length - duplicateCount
+      // Search for clients (API now handles saving and duplicate filtering)
+      const { results: savedResults, duplicateCount = 0 } = await searchClients(criteria)
+      setResults(savedResults as ClientLead[])
       
       // Update SWR cache
       mutateResults()
       
-      if (duplicateCount > 0) {
-        showToast(`Found ${newCount} new businesses, ${duplicateCount} duplicates filtered`, "success")
-      } else {
-        showToast(`Found ${savedResults.length} businesses`, "success")
+      // Dismiss loading toast
+      toast.dismiss(loadingToast)
+      
+      const newCount = savedResults.length
+      
+      // Create notification for completed search
+      if (newCount > 0) {
+        try {
+          await createNotification({
+            type: "lead",
+            title: `${newCount} lead${newCount === 1 ? "" : "s"} found`,
+            description: duplicateCount > 0
+              ? `Found ${newCount} new business${newCount === 1 ? "" : "es"} with ${duplicateCount} duplicate${duplicateCount === 1 ? "" : "s"} filtered. View them in the results table below.`
+              : `Found ${newCount} new business${newCount === 1 ? "" : "es"}. View them in the results table below.`,
+          })
+        } catch (error) {
+          console.error("Failed to create notification:", error)
+        }
       }
-    } catch (error) {
+      
+      if (duplicateCount > 0) {
+        showToast(`Found ${newCount} businesses, ${duplicateCount} duplicates filtered`, "success")
+      } else {
+        showToast(`Found ${newCount} businesses`, "success")
+      }
+    } catch (error: any) {
+      toast.dismiss(loadingToast)
       console.error("Search failed:", error)
-      showToast("Failed to search clients. Please try again.", "error")
+
+      if (error?.isNoLeadsFound || error?.name === "NoLeadsFoundError" || error?.message?.includes("No leads found")) {
+        toast.error(
+          <div className="flex flex-col gap-2">
+            <p>{error.message || "No leads found. All results were filtered or rejected."}</p>
+            <Link href="/lead-navigation" className="text-sm underline font-medium hover:text-primary">
+              Navigate to Lead Navigation →
+            </Link>
+          </div>,
+          { duration: 8000 }
+        )
+      } else if (error?.upgradeRequired) {
+        toast.error(
+          <div className="flex flex-col gap-2">
+            <p>{error.message || "You've used all your client scans for this month. Upgrade your plan for more usage."}</p>
+            <Link href="/pricing" className="text-sm underline font-medium hover:text-primary">
+              Upgrade plan →
+            </Link>
+          </div>,
+          { duration: 8000 }
+        )
+      } else {
+        showToast(error?.message || "Failed to search clients. Please try again.", "error")
+      }
     } finally {
       setIsSearching(false)
       setMaxResults(defaultMaxResultsRef.current)
@@ -165,13 +274,24 @@ export default function FindClientsPage() {
 
   const handleGenerateInsight = async (leadId: string) => {
     setGeneratingInsightFor(leadId)
+    const loadingToast = toast.loading("Please wait, generating AI insight...", { id: "ai-insight-single" })
     try {
       await generateAiInsight(leadId)
+      toast.dismiss(loadingToast)
       showToast("AI insight generated successfully", "success")
     } catch (error: any) {
+      toast.dismiss(loadingToast)
       console.error("Failed to generate insight:", error)
       if (error.code === "INSIGHT_EXISTS") {
         showToast("An insight already exists for this lead", "info")
+      } else if (error?.upgradeRequired) {
+        toast.error(
+          <div className="flex flex-col gap-2">
+            <p>{error.message || "You've used all your AI insights for this month. Upgrade your plan for more usage."}</p>
+            <Link href="/pricing" className="text-sm underline font-medium hover:text-primary">Upgrade plan →</Link>
+          </div>,
+          { duration: 8000 }
+        )
       } else {
         showToast(error.message || "Failed to generate insight. Please try again.", "error")
       }
@@ -184,11 +304,12 @@ export default function FindClientsPage() {
     setNiche(search.criteria.niche || "")
     setCity(search.criteria.city || "")
     const loadedMaxResults = search.criteria.maxResults || defaultMaxResultsRef.current
-    setMaxResults(Math.min(20, loadedMaxResults))
+    const maxAllowed = maxAllowedResults || 20
+    setMaxResults(Math.min(maxAllowed, loadedMaxResults))
     setOnlinePresence(search.criteria.onlinePresence || "all")
   }
 
-  const handleLeadClick = (lead: NoWebsiteLead) => {
+  const handleLeadClick = (lead: ClientLead) => {
     setSelectedLead(lead)
     setIsDrawerOpen(true)
   }
@@ -288,13 +409,26 @@ export default function FindClientsPage() {
   }
 
   const handleBulkGenerateInsights = async (leadIds: string[]) => {
+    const loadingToast = toast.loading("Please wait, generating AI insights...", { id: "ai-insight-bulk" })
     try {
       const { count } = await bulkGenerateAiInsights(leadIds)
+      toast.dismiss(loadingToast)
       showToast(`Generated ${count} AI insight(s)`, "success")
       setSelectedResults(new Set())
     } catch (error: any) {
+      toast.dismiss(loadingToast)
       console.error("Failed to generate insights:", error)
-      showToast(error.message || "Failed to generate insights. Please try again.", "error")
+      if (error?.upgradeRequired) {
+        toast.error(
+          <div className="flex flex-col gap-2">
+            <p>{error.message || "You've used all your AI insights for this month. Upgrade your plan for more usage."}</p>
+            <Link href="/pricing" className="text-sm underline font-medium hover:text-primary">Upgrade plan →</Link>
+          </div>,
+          { duration: 8000 }
+        )
+      } else {
+        showToast(error.message || "Failed to generate insights. Please try again.", "error")
+      }
     }
   }
 
@@ -386,7 +520,25 @@ export default function FindClientsPage() {
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>
-            <CardTitle>Search Criteria</CardTitle>
+            <div className="flex items-center gap-2">
+              <CardTitle>Search Criteria</CardTitle>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex cursor-help text-primary hover:text-primary/90" aria-label="Search tips">
+                    <Info className="h-4 w-4 shrink-0" />
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" align="start" className="max-w-sm space-y-2 !py-3 !px-3">
+                  <p className="font-semibold">How to get the best results</p>
+                  <ul className="list-inside list-disc space-y-1.5 text-xs">
+                    <li><strong>Niche / Industry</strong><br />Choose a clear, specific niche to avoid irrelevant results and empty scans.</li>
+                    <li><strong>City / Location</strong><br />Enter a precise location for more accurate, targeted leads.</li>
+                    <li><strong>Max Results</strong><br />The number of leads per scan depends on your plan.</li>
+                    <li><strong>Online Presence</strong><br />Set to &quot;Any&quot; for full max results per scan; filtering by presence returns fewer leads.</li>
+                  </ul>
+                </TooltipContent>
+              </Tooltip>
+            </div>
             <CardDescription>
               Find businesses that need a website or better online presence
             </CardDescription>
@@ -419,13 +571,20 @@ export default function FindClientsPage() {
                   id="max-results"
                   type="number"
                   min="1"
-                  max="20"
+                  max={isAdmin ? undefined : 10}
                   value={maxResults}
                   onChange={(e) => {
                     const value = Number(e.target.value)
-                    setMaxResults(Math.min(20, Math.max(1, value)))
+                    if (isAdmin) {
+                      // Admin: no limit
+                      setMaxResults(Math.max(1, value))
+                    } else {
+                      // All plans: max 10 for client page
+                      setMaxResults(Math.min(10, Math.max(1, value)))
+                    }
                   }}
                   className="w-full"
+                  disabled={!isAdmin && !maxAllowedResults}
                 />
               </div>
               <div className="space-y-2 sm:col-span-1">
@@ -443,8 +602,17 @@ export default function FindClientsPage() {
               </div>
             </div>
             <Button onClick={handleSearch} disabled={isSearching} className="w-full">
-              <Search className="mr-2 h-4 w-4" />
-              {isSearching ? "Searching..." : "Search"}
+              {isSearching ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Searching...
+                </>
+              ) : (
+                <>
+                  <Search className="mr-2 h-4 w-4" />
+                  Search
+                </>
+              )}
             </Button>
           </CardContent>
         </Card>
@@ -454,7 +622,7 @@ export default function FindClientsPage() {
           </CardHeader>
           <CardContent>
             <SavedSearches 
-              source="no-website" 
+              source="client" 
               onLoadSearch={handleLoadSearch}
               currentCriteria={{
                 niche: niche || undefined,
@@ -479,7 +647,15 @@ export default function FindClientsPage() {
         </Card>
       )}
 
-      {!isSearching && !isLoadingResults && results.length > 0 && (
+      {!isSearching && !isLoadingResults && results.length > 0 && (() => {
+        // Pagination calculations
+        const totalResults = results.length
+        const totalPages = Math.ceil(totalResults / rowsPerPage)
+        const startIndex = (currentPage - 1) * rowsPerPage
+        const endIndex = startIndex + rowsPerPage
+        const paginatedResults = results.slice(startIndex, endIndex)
+        
+        return (
         <Card className="flex flex-col overflow-hidden">
           <CardHeader className="flex-shrink-0">
             <div className="flex items-center justify-between">
@@ -555,10 +731,10 @@ export default function FindClientsPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {results.map((lead) => (
+                  {paginatedResults.map((lead) => (
                     <TableRow
                       key={lead.id}
-                      className={`cursor-pointer ${lead.tags?.includes("duplicate") ? "opacity-60 bg-muted/30" : ""}`}
+                      className="cursor-pointer"
                       onClick={() => handleLeadClick(lead)}
                     >
                       <TableCell onClick={(e) => e.stopPropagation()}>
@@ -578,12 +754,6 @@ export default function FindClientsPage() {
                       <TableCell className="font-medium">
                         <div className="flex items-center gap-2">
                           {lead.businessName}
-                          {lead.tags?.includes("duplicate") && (
-                            <Badge variant="outline" className="bg-yellow-500/10 text-yellow-600 border-yellow-500/20 text-xs">
-                              <AlertCircle className="mr-1 h-3 w-3" />
-                              Duplicate
-                            </Badge>
-                          )}
                         </div>
                         <div className="text-xs text-muted-foreground">
                           {lead.category}
@@ -694,10 +864,9 @@ export default function FindClientsPage() {
                           <DropdownMenuContent align="end">
                             <DropdownMenuItem 
                               onClick={() => handleSaveLead(lead.id)}
-                              disabled={lead.tags?.includes("duplicate")}
                             >
                               <Save className="mr-2 h-4 w-4" />
-                              {lead.tags?.includes("duplicate") ? "Duplicate (Cannot Save)" : "Save Lead"}
+                              Save Lead
                             </DropdownMenuItem>
                             <DropdownMenuItem 
                               onClick={() => handleGenerateInsight(lead.id)}
@@ -724,8 +893,24 @@ export default function FindClientsPage() {
               </Table>
             </div>
           </CardContent>
+          {totalResults > 10 && (
+            <div className="border-t px-6 py-4">
+              <Pagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={totalResults}
+                itemsPerPage={rowsPerPage}
+                onPageChange={setCurrentPage}
+                onItemsPerPageChange={(newRowsPerPage) => {
+                  setRowsPerPage(newRowsPerPage)
+                  setCurrentPage(1)
+                }}
+              />
+            </div>
+          )}
         </Card>
-      )}
+        )
+      })()}
 
 
       <LeadDetailDrawer
@@ -822,5 +1007,13 @@ export default function FindClientsPage() {
         isLoading={isDeleting}
       />
     </div>
+  )
+}
+
+export default function FindClientsPage() {
+  return (
+    <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+      <FindClientsContent />
+    </Suspense>
   )
 }

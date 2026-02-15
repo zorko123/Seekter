@@ -1,15 +1,24 @@
 'use client'
 
 import React, { useRef, useEffect } from 'react'
-import { Mail, SendHorizonal } from 'lucide-react'
-import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
+import Link from 'next/link'
 import { TextEffect } from '@/components/ui/text-effect'
 import { AnimatedGroup } from '@/components/ui/animated-group'
-import { TyndallEffect } from '@/components/ui/tyndall-effect'
 import { Particles } from '@/components/ui/particles'
+import { TyndallEffect } from '@/components/ui/tyndall-effect'
+import { Button } from '@/components/ui/button'
 import { HeroHeader } from './header'
 import { LogoCloud } from './logo-cloud'
+import ShinyText from './ui/shiny-text'
+import FeaturesSection from './features-section'
+import FindBusinessesSection from './find-businesses-section'
+import IntegrationsSection from './integrations-section'
+import NotEveryLeadSection from './not-every-lead-section'
+import Features11Section from './features-11-section'
+import HomePricingSection from './home-pricing-section'
+import CallToActionSection from './call-to-action-section'
+import FooterSection from './footer-section'
+import GradualBlur from './ui/gradual-blur'
 
 const transitionVariants = {
     item: {
@@ -54,11 +63,14 @@ export default function HeroSection() {
         <>
             <HeroHeader />
 
-            <main className="overflow-hidden [--color-primary-foreground:var(--color-white)] [--color-primary:var(--color-green-600)]">
-                <TyndallEffect 
-                    streakColor="rgb(251, 146, 60)"
-                    particles={<Particles count={60} color="rgb(251, 146, 60)" />}
-                >
+            <main className="relative overflow-hidden [--color-primary-foreground:var(--color-white)] [--color-primary:var(--color-green-600)]">
+                <div className="relative w-full">
+                    <TyndallEffect
+                        streakColor="rgb(251, 146, 60)"
+                        enterDelay={0.4}
+                        particles={<Particles count={60} color="rgb(251, 146, 60)" />}
+                    >
+                    <div className="relative z-10">
                     <section>
                         <div className="relative mx-auto max-w-6xl px-6 pb-20 pt-32 lg:pt-48">
                         <div className="relative z-10 mx-auto max-w-4xl text-center">
@@ -67,7 +79,7 @@ export default function HeroSection() {
                                 speedSegment={0.3}
                                 as="h1"
                                 className="text-balance text-5xl font-medium md:text-6xl">
-                                AI-Powered Lead Discovery
+                                Stop Chasing Leads. Start Choosing Clients.
                             </TextEffect>
                             <TextEffect
                                 per="line"
@@ -76,7 +88,7 @@ export default function HeroSection() {
                                 delay={0.5}
                                 as="p"
                                 className="mx-auto mt-6 max-w-2xl text-pretty text-lg">
-                                Join our waitlist to be among the first to discover high-quality leads and grow your business with intelligent lead generation.
+                                Seekter helps you discover demand signals, qualify businesses, and uncover creative ways to monetize demand.
                             </TextEffect>
 
                             <AnimatedGroup
@@ -91,106 +103,49 @@ export default function HeroSection() {
                                     },
                                     ...transitionVariants,
                                 }}
-                                className="mt-12">
-                                <form
-                                    onSubmit={async (e) => {
-                                        e.preventDefault();
-                                        const form = e.currentTarget;
-                                        const emailInput = form.querySelector('input[type="email"]') as HTMLInputElement;
-                                        const submitButton = form.querySelector('button[type="submit"]') as HTMLButtonElement;
-                                        const email = emailInput?.value;
-                                        
-                                        if (email && typeof window !== 'undefined') {
-                                            // Disable button during submission
-                                            if (submitButton) {
-                                                submitButton.disabled = true;
-                                                const span = submitButton.querySelector('span');
-                                                if (span) {
-                                                    span.textContent = 'Joining...';
-                                                } else {
-                                                    submitButton.textContent = 'Joining...';
-                                                }
-                                            }
-                                            
-                                            try {
-                                                const response = await fetch('/api/mailerlite/subscribe', {
-                                                    method: 'POST',
-                                                    headers: {
-                                                        'Content-Type': 'application/json',
-                                                    },
-                                                    body: JSON.stringify({ email }),
-                                                });
-                                                
-                                                const data = await response.json();
-                                                
-                                                if (response.ok) {
-                                                    emailInput.value = '';
-                                                    toast.success('Thank you for joining our waitlist!', {
-                                                        description: 'We\'ll notify you when we launch.',
-                                                        duration: 5000,
-                                                    });
-                                                } else {
-                                                    console.error('Subscription error:', data.error);
-                                                    toast.error('Something went wrong', {
-                                                        description: 'Please try again later.',
-                                                        duration: 5000,
-                                                    });
-                                                }
-                                            } catch (error) {
-                                                console.error('Subscription error:', error);
-                                                toast.error('Something went wrong', {
-                                                    description: 'Please try again later.',
-                                                    duration: 5000,
-                                                });
-                                            } finally {
-                                                // Re-enable button
-                                                if (submitButton) {
-                                                    submitButton.disabled = false;
-                                                    const span = submitButton.querySelector('span');
-                                                    if (span) {
-                                                        span.textContent = 'Join Waitlist';
-                                                    } else {
-                                                        submitButton.textContent = 'Join Waitlist';
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }}
-                                    className="mx-auto max-w-sm">
-                                    <div className="bg-background has-[input:focus]:ring-muted relative grid grid-cols-[1fr_auto] items-center rounded-[calc(var(--radius)+0.5rem)] border pr-2 shadow shadow-zinc-950/5 has-[input:focus]:ring-2">
-                                        <Mail className="pointer-events-none absolute inset-y-0 left-4 my-auto size-4" />
+                                className="mt-12 flex flex-col sm:flex-row items-center justify-center gap-4">
+                                <Button
+                                    asChild
+                                    size="lg"
+                                    className="bg-orange-500 hover:bg-orange-600 text-white rounded-[calc(var(--radius)+0.25rem)] px-8">
+                                    <Link href="/sign-up">Start Finding Clients</Link>
+                                </Button>
+                                <Link
+                                    href="#how-it-works"
+                                    className="text-muted-foreground hover:text-foreground text-base font-medium transition-colors no-underline">
+                                    <ShinyText
+                                      text="Explore How It Works"
+                                      speed={2}
+                                      delay={0}
+                                      color="currentColor"
+                                      shineColor="#ffffff"
+                                      spread={120}
+                                      direction="left"
+                                    />
+                                </Link>
+                            </AnimatedGroup>
 
-                                        <input
-                                            placeholder="Your email address"
-                                            className="h-12 w-full bg-transparent pl-12 focus:outline-none"
-                                            type="email"
-                                            required
-                                        />
-
-                                        <div className="md:pr-1.5 lg:pr-0">
-                                            <Button
-                                                type="submit"
-                                                aria-label="submit"
-                                                size="sm"
-                                                className="rounded-(--radius)">
-                                                <span className="hidden md:block">Join Waitlist</span>
-                                                <SendHorizonal
-                                                    className="relative mx-auto size-5 md:hidden"
-                                                    strokeWidth={2}
-                                                />
-                                            </Button>
-                                        </div>
-                                    </div>
-                                </form>
-
+                            <AnimatedGroup
+                                variants={{
+                                    container: {
+                                        visible: {
+                                            transition: {
+                                                staggerChildren: 0.05,
+                                                delayChildren: 0.9,
+                                            },
+                                        },
+                                    },
+                                    ...transitionVariants,
+                                }}
+                                className="mt-32">
                                 <div
                                     aria-hidden
-                                    className="bg-radial from-primary/50 dark:from-primary/25 relative mx-auto mt-32 max-w-7xl to-transparent to-55% text-left">
+                                    className="bg-radial from-primary/50 dark:from-primary/25 relative mx-auto max-w-[900px] w-full to-transparent to-55% text-left">
                                     <div className="bg-background border-border/50 absolute inset-0 mx-auto max-w-[900px] w-full -translate-x-3 -translate-y-12 rounded-[2rem] border p-2 [mask-image:linear-gradient(to_bottom,#000_50%,transparent_90%)] sm:-translate-x-6">
-                                        <div className="relative h-[500px] md:h-[700px] overflow-hidden rounded-[1.5rem] border p-2 pb-12 before:absolute before:inset-0 before:bg-[repeating-linear-gradient(-45deg,var(--color-border),var(--color-border)_1px,transparent_1px,transparent_6px)] before:opacity-50"></div>
+                                        <div className="relative h-full min-h-0 overflow-hidden rounded-[1.5rem] border p-2 pb-12 before:absolute before:inset-0 before:bg-[repeating-linear-gradient(-45deg,var(--color-border),var(--color-border)_1px,transparent_1px,transparent_6px)] before:opacity-50 md:min-h-[700px]"></div>
                                     </div>
                                     <div className="bg-muted dark:bg-background/50 border-border/50 mx-auto max-w-[900px] w-full translate-x-4 rounded-[2rem] border p-2 backdrop-blur-3xl [mask-image:linear-gradient(to_bottom,#000_50%,transparent_90%)] sm:translate-x-8">
-                                        <div className="bg-background space-y-2 overflow-hidden rounded-[1.5rem] border p-2 shadow-xl dark:bg-white/5 dark:shadow-black dark:backdrop-blur-3xl relative">
+                                        <div className="bg-background space-y-2 overflow-hidden rounded-[1.5rem] border p-2 shadow-xl dark:bg-white/5 dark:shadow-black dark:backdrop-blur-3xl relative h-[260px] sm:h-[420px] md:h-auto md:min-h-[400px]">
                                             <video 
                                                 ref={videoRef}
                                                 src="/seekter-demo.mp4"
@@ -199,8 +154,8 @@ export default function HeroSection() {
                                                 muted
                                                 playsInline
                                                 preload="metadata"
-                                                className="w-full h-auto max-h-[700px] object-contain rounded-[1rem] relative z-10"
-                                                style={{ display: 'block', width: '100%', height: 'auto', minHeight: '400px' }}
+                                                className="absolute inset-0 h-full w-full object-contain rounded-[1rem] relative z-10 md:static md:h-auto md:min-h-[400px] md:max-h-[700px]"
+                                                style={{ display: 'block', width: '100%', height: 'auto' }}
                                                 onError={(e) => {
                                                     console.error('Video error:', e);
                                                     const target = e.target as HTMLVideoElement;
@@ -248,7 +203,30 @@ export default function HeroSection() {
                     </div>
                     </section>
                     <LogoCloud />
-                </TyndallEffect>
+                    </div>
+                    </TyndallEffect>
+                </div>
+                <FeaturesSection />
+                <IntegrationsSection />
+                <FindBusinessesSection />
+                <NotEveryLeadSection />
+                <Features11Section />
+                <HomePricingSection />
+                <CallToActionSection />
+                <FooterSection />
+                <section className="relative h-0 overflow-visible">
+                    <GradualBlur
+                        target="page"
+                        position="bottom"
+                        height="7rem"
+                        strength={2}
+                        divCount={5}
+                        curve="bezier"
+                        exponential
+                        opacity={1}
+                        animated={false}
+                    />
+                </section>
             </main>
         </>
     )

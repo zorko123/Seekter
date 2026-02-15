@@ -23,8 +23,8 @@ export function SWRProvider({ children }: SWRProviderProps) {
       value={{
         fetcher,
         // Disable all caching - always fetch fresh data
-        revalidateOnFocus: true, // Refetch when tab regains focus
-        revalidateOnReconnect: true, // Refetch on reconnect
+        revalidateOnFocus: false, // Don't refetch when tab regains focus
+        revalidateOnReconnect: false, // Don't refetch on reconnect
         dedupingInterval: 0, // No deduplication - always make new requests
         
         // Cache settings

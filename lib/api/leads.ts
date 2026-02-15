@@ -3,7 +3,7 @@ import type { Lead, LeadStatus } from "@/lib/seekter/types"
 const API_BASE = "/api"
 
 export async function fetchLeads(filters?: {
-  source?: "website" | "no-website"
+  source?: "website" | "client"
   status?: LeadStatus
   searchQuery?: string
 }): Promise<Lead[]> {

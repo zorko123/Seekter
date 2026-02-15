@@ -12,19 +12,14 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Smooth scroll for anchor links (e.g. /#features, /#how-it-works) */
+html {
+  scroll-behavior: smooth;
+}
+
 /* Tyndall Effect Styles */
 .sui-tyndall-effect {
   --streak-color: rgb(0, 225, 255);
-}
-
-.sui-tyndall-effect .overlay {
-  background: linear-gradient(
-    180deg,
-    #000000 0%,
-    rgba(0, 0, 0, 0.32) 43%,
-    rgba(0, 0, 0, 0.12) 70%,
-    rgba(0, 0, 0, 0) 100%
-  );
 }
 
 .sui-tyndall-effect .streak {
@@ -222,6 +217,15 @@
     font-family: var(--font-sans);
   }
   
+  /* Hide scrollbar utility */
+  .scrollbar-hide {
+    -ms-overflow-style: none;  /* IE and Edge */
+    scrollbar-width: none;  /* Firefox */
+  }
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;  /* Chrome, Safari and Opera */
+  }
+  
   /* Override browser autofill styles - aggressive overrides for Brave and other browsers */
   /* Force text color on all inputs */
   input,
@@ -272,5 +276,21 @@
     -webkit-box-shadow: 0 0 0px 1000px transparent inset !important;
     box-shadow: 0 0 0px 1000px transparent inset !important;
     transition: background-color 5000s ease-in-out 0s !important;
+  }
+  
+  /* Pagination rows select - show all options without scrolling */
+  .pagination-rows-select {
+    max-height: 250px !important;
+    overflow-y: visible !important;
+  }
+  .pagination-rows-select > div[data-slot="select-viewport"] {
+    max-height: none !important;
+    overflow-y: visible !important;
+    overflow: visible !important;
+  }
+  .pagination-rows-select [data-radix-select-viewport] {
+    max-height: none !important;
+    overflow-y: visible !important;
+    overflow: visible !important;
   }
 }

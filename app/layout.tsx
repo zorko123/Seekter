@@ -1,19 +1,74 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Nunito_Sans } from "next/font/google";
+import { GoogleAnalytics as NextGoogleAnalytics } from "@next/third-parties/google";
 import "./globals.css";
 import { Toaster } from "sonner";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { ThemeProvider } from "@/components/theme-provider";
 import { SWRProvider } from "@/lib/swr/config";
+import { GoogleAnalytics } from "@/components/analytics/GoogleAnalytics";
+import { ScrollToHash } from "@/components/scroll-to-hash";
 
 const nunitoSans = Nunito_Sans({
   variable: "--font-sans",
   subsets: ["latin"],
 });
 
+const siteUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://seekter.com");
+
 export const metadata: Metadata = {
-  title: "Seekter - Lead Discovery & Opportunity Intelligence",
-  description: "Find potential clients by discovering businesses with websites and businesses without websites",
+  metadataBase: new URL(siteUrl),
+  title: {
+    default: "Seekter - Lead Discovery & Opportunity Intelligence",
+    template: "%s | Seekter",
+  },
+  description:
+    "Find high-intent leads: discover businesses with websites ready for redesign or migration, and businesses without websites. AI insights, outreach tracker, and lead scoring. Start finding clients today.",
+  keywords: [
+    "lead generation",
+    "find clients",
+    "business leads",
+    "website leads",
+    "client discovery",
+    "B2B leads",
+    "opportunity intelligence",
+    "outreach tracker",
+    "AI lead insights",
+  ],
+  authors: [{ name: "Seekter", url: siteUrl }],
+  creator: "Seekter",
+  openGraph: {
+    type: "website",
+    locale: "en_US",
+    url: siteUrl,
+    siteName: "Seekter",
+    title: "Seekter - Lead Discovery & Opportunity Intelligence",
+    description:
+      "Find high-intent leads: discover businesses with websites ready for redesign or migration, and businesses without websites. AI insights and outreach tracker.",
+    images: [
+      {
+        url: "/seekter-og.webp",
+        width: 1200,
+        height: 630,
+        alt: "Seekter - Lead Discovery & Opportunity Intelligence",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Seekter - Lead Discovery & Opportunity Intelligence",
+    description:
+      "Find high-intent leads: discover businesses with websites or without. AI insights and outreach tracker.",
+    images: ["/seekter-og.webp"],
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
+  icons: {
+    icon: "/seekter-favicon.png",
+  },
 };
 
 export default function RootLayout({
@@ -21,9 +76,12 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const gaId = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID
+
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        <link rel="icon" href="/seekter-favicon.png" type="image/png" sizes="32x32" />
         <script
           dangerouslySetInnerHTML={{
             __html: `
@@ -39,6 +97,7 @@ export default function RootLayout({
       <body
         className={`${nunitoSans.variable} antialiased`}
       >
+        {gaId && <NextGoogleAnalytics gaId={gaId} />}
         <ThemeProvider
           attribute="class"
           defaultTheme="system"
@@ -47,6 +106,12 @@ export default function RootLayout({
         >
           <SWRProvider>
             <AuthProvider>
+              {gaId && (
+              <Suspense fallback={null}>
+                <GoogleAnalytics gaId={gaId} />
+              </Suspense>
+            )}
+              <ScrollToHash />
               {children}
               <Toaster />
             </AuthProvider>

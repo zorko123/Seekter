@@ -1,4 +1,4 @@
-import type { Lead, WebsiteLead, NoWebsiteLead } from "@/lib/seekter/types"
+import type { Lead, WebsiteLead, ClientLead } from "@/lib/seekter/types"
 
 const API_BASE = "/api"
 
@@ -13,12 +13,14 @@ export async function fetchSearchResults(
 
 export async function saveSearchResults(
   results: Omit<Lead, "id" | "createdAt" | "updatedAt">[],
-  resultSource: "find-websites" | "find-clients"
+  resultSource: "find-websites" | "find-clients",
+  searchNiche?: string | null,
+  searchCity?: string | null
 ): Promise<Lead[]> {
   const response = await fetch(`${API_BASE}/search-results`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ results, resultSource }),
+    body: JSON.stringify({ results, resultSource, searchNiche, searchCity }),
   })
   if (!response.ok) throw new Error("Failed to save search results")
   const data = await response.json()

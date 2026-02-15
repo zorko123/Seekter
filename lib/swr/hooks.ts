@@ -72,7 +72,7 @@ export function useSearchResults(source: "find-websites" | "find-clients") {
 }
 
 // Saved searches hook
-export function useSavedSearches(source: "website" | "no-website") {
+export function useSavedSearches(source: "website" | "client") {
   const { data, error, isLoading, mutate: mutateSavedSearches } = useSWR<{ searches: SavedSearch[] }>(
     `/api/saved-searches?source=${source}`,
     {
@@ -105,13 +105,37 @@ export function useAiInsights() {
   }
 }
 
-// Rejected leads hook
+// Rejected leads hook (user)
 export function useRejectedLeads(stage?: string) {
   const params = new URLSearchParams()
   if (stage && stage !== "all") params.set("stage", stage)
 
   const queryString = params.toString()
   const url = `/api/rejected-leads${queryString ? `?${queryString}` : ""}`
+
+  const { data, error, isLoading, mutate: mutateRejectedLeads } = useSWR<any[]>(
+    url,
+    {
+      dedupingInterval: 0, // No caching
+    }
+  )
+
+  return {
+    rejectedLeads: data || [],
+    isLoading,
+    isError: error,
+    mutate: mutateRejectedLeads,
+  }
+}
+
+// Admin rejected leads hook (all users)
+export function useAdminRejectedLeads(stage?: string, userId?: string) {
+  const params = new URLSearchParams()
+  // Don't add stage or userId to params - we want ALL leads for stats
+  // Filtering will be done client-side
+
+  const queryString = params.toString()
+  const url = `/api/admin/rejected-leads${queryString ? `?${queryString}` : ""}`
 
   const { data, error, isLoading, mutate: mutateRejectedLeads } = useSWR<any[]>(
     url,

@@ -4,7 +4,9 @@ import { createServerClient } from "@/lib/supabase/server"
 import { getLeadById } from "@/lib/supabase/queries/leads"
 import { createAiInsight } from "@/lib/supabase/queries/ai-insights"
 import { getUserSettings } from "@/lib/supabase/queries/settings"
-import { generateInsight, generateInsightMock } from "@/lib/services/ai-service"
+import { generateInsight } from "@/lib/services/ai-service"
+import { checkCanPerformAction } from "@/lib/subscription/check"
+import { incrementUsage } from "@/lib/subscription/increment-usage"
 import type { AiInsight, Lead } from "@/lib/seekter/types"
 
 async function generateInsightForLead(lead: Lead, userId: string, supabase: any): Promise<Omit<AiInsight, "id" | "generatedAt">> {
@@ -14,27 +16,24 @@ async function generateInsightForLead(lead: Lead, userId: string, supabase: any)
   // Get model from settings
   const model = settings.aiModel || "auto"
 
-  // Get OpenAI API key
   const apiKey = process.env.OPENAI_API_KEY
 
-  // Use real AI if key is available, otherwise use mock
-  if (apiKey) {
-    try {
-      return await generateInsight(lead, {
-        apiKey,
-        model: model as any,
-        tone: settings.aiTone,
-        focusArea: settings.aiFocusArea,
-      })
-    } catch (error) {
-      console.error("Error with OpenAI API, falling back to mock:", error)
-      // Fall back to mock on error
-      return await generateInsightMock(lead)
-    }
+  if (!apiKey) {
+    throw new Error("AI insights are not configured. Missing API key.")
   }
 
-  // Use mock data if no API key
-  return await generateInsightMock(lead)
+  try {
+    return await generateInsight(lead, {
+      apiKey,
+      model: model as any,
+      tone: settings.aiTone,
+      focusArea: settings.aiFocusArea,
+      serviceExpertise: settings.aiServiceExpertise,
+    })
+  } catch (error) {
+    console.error("AI insight generate error:", error)
+    throw new Error("AI insight failed. Please try again later.")
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -46,20 +45,44 @@ export async function POST(request: NextRequest) {
 
     // Handle bulk generation
     if (leadIds && Array.isArray(leadIds)) {
-      const insights = []
+      // First, filter out leads that already have insights
+      const leadsToProcess = []
       for (const id of leadIds) {
-        const lead = await getLeadById(userId, id, supabase)
-        if (!lead) continue
-
-        // Check if insight already exists
         const { data: existing } = await supabase
           .from("ai_insights")
           .select("id")
           .eq("user_id", userId)
           .eq("lead_id", id)
           .maybeSingle()
+        
+        if (!existing) {
+          leadsToProcess.push(id)
+        }
+      }
 
-        if (existing) continue // Skip if insight already exists
+      if (leadsToProcess.length === 0) {
+        return NextResponse.json(
+          { error: "All selected leads already have insights" },
+          { status: 409 }
+        )
+      }
+
+      // Check usage limits for the number of insights we'll generate
+      for (let i = 0; i < leadsToProcess.length; i++) {
+        const check = await checkCanPerformAction(userId, "ai_insight")
+        if (!check.allowed) {
+          return NextResponse.json(
+            { error: check.reason || "Usage limit exceeded", upgradeRequired: true },
+            { status: 403 }
+          )
+        }
+        await incrementUsage(userId, "ai_insights", 1)
+      }
+
+      const insights = []
+      for (const id of leadsToProcess) {
+        const lead = await getLeadById(userId, id, supabase)
+        if (!lead) continue
 
         const insightData = await generateInsightForLead(lead, userId, supabase)
         const insightWithLead = {
@@ -99,6 +122,15 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // Check usage limit before generating
+    const check = await checkCanPerformAction(userId, "ai_insight")
+    if (!check.allowed) {
+      return NextResponse.json(
+        { error: check.reason || "Usage limit exceeded", upgradeRequired: true },
+        { status: 403 }
+      )
+    }
+
     // Generate insight
     const insightData = await generateInsightForLead(lead, userId, supabase)
     const insightWithLead = {
@@ -110,12 +142,14 @@ export async function POST(request: NextRequest) {
     // Save insight
     const insight = await createAiInsight(userId, insightWithLead, supabase)
 
+    // Increment usage after successful generation
+    await incrementUsage(userId, "ai_insights", 1)
+
     return NextResponse.json({ insight }, { status: 201 })
   } catch (error: any) {
     console.error("AI insight generate error:", error)
-    return NextResponse.json(
-      { error: error.message || "Failed to generate insight" },
-      { status: getErrorStatus(error) }
-    )
+    const message = error.message || "Failed to generate insight"
+    const status = message.includes("AI insights are not configured") ? 503 : getErrorStatus(error)
+    return NextResponse.json({ error: message }, { status })
   }
 }

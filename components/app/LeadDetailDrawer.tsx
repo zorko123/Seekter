@@ -232,7 +232,7 @@ export function LeadDetailDrawer({
                             <span className="text-sm text-muted-foreground">
                               ({lead.aiConfidence} out of 10)
                             </span>
-                            <Info className="h-3.5 w-3.5 text-muted-foreground" />
+                            <Info className="h-3.5 w-3.5 text-primary" />
                           </div>
                         </TooltipTrigger>
                         <TooltipContent side="right" className="max-w-xs !py-3">
@@ -322,7 +322,7 @@ export function LeadDetailDrawer({
                     )}
                   </>
                 )}
-                {lead.source === "no-website" && "baseScore" in lead.scoringBreakdown && (
+                {lead.source === "client" && "baseScore" in lead.scoringBreakdown && (
                   <>
                     {lead.scoringBreakdown.baseScore > 0 && (
                       <div className="flex justify-between">
@@ -433,7 +433,7 @@ export function LeadDetailDrawer({
                 <div className="flex items-center gap-2">
                   <Globe className="h-4 w-4 text-muted-foreground" />
                   <a
-                    href={lead.websiteUrl}
+                    href={cleanUrl(lead.websiteUrl)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center gap-1 text-sm text-primary hover:underline"
@@ -443,12 +443,12 @@ export function LeadDetailDrawer({
                   </a>
                 </div>
               )}
-              {/* Show online presence for client leads (no-website leads) */}
+              {/* Show online presence for client leads */}
               {!isWebsiteLead && ("website" in lead && lead.website) && (
                 <div className="flex items-center gap-2">
                   <Globe className="h-4 w-4 text-muted-foreground" />
                   <a
-                    href={lead.website}
+                    href={cleanUrl(lead.website)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center gap-1 text-sm text-primary hover:underline"

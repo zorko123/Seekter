@@ -67,16 +67,57 @@ export async function deleteAiInsight(
   if (error) throw error
 }
 
+// Clean string - remove JSON artifacts
+function cleanString(str: string): string {
+  if (!str) return ""
+  let cleaned = String(str).trim()
+  
+  // Apply cleaning multiple times to catch nested issues
+  for (let i = 0; i < 5; i++) {
+    const before = cleaned
+    
+    // Remove leading ": " if present (can be multiple)
+    while (cleaned.startsWith(": ")) {
+      cleaned = cleaned.slice(2).trim()
+    }
+    
+    // Remove leading quotes (single or double) - even without trailing quotes
+    while (cleaned.startsWith('"') || cleaned.startsWith("'")) {
+      cleaned = cleaned.slice(1).trim()
+    }
+    
+    // Remove trailing quotes (single or double) - even without leading quotes
+    while (cleaned.endsWith('"') || cleaned.endsWith("'")) {
+      cleaned = cleaned.slice(0, -1).trim()
+    }
+    
+    // Remove trailing comma if present
+    while (cleaned.endsWith(",")) {
+      cleaned = cleaned.slice(0, -1).trim()
+    }
+    
+    // Remove JSON array artifacts
+    cleaned = cleaned.replace(/^Signals":\s*\[?\s*/i, "")
+    cleaned = cleaned.replace(/^Points":\s*\[?\s*/i, "")
+    cleaned = cleaned.replace(/\s*\]\s*,?\s*$/g, "")
+    
+    // If no changes, break early
+    if (cleaned === before) break
+  }
+  
+  return cleaned.trim()
+}
+
 function transformInsightFromDB(dbInsight: any): AiInsight {
   return {
     id: dbInsight.id,
     leadId: dbInsight.lead_id,
     leadName: dbInsight.leads?.business_name || "Unknown Lead",
     source: dbInsight.source as LeadSource,
-    summary: dbInsight.summary,
-    whatToPitch: dbInsight.what_to_pitch,
-    urgencySignals: dbInsight.urgency_signals || [],
-    talkingPoints: dbInsight.talking_points || [],
+    summary: cleanString(dbInsight.summary || ""),
+    whatToPitch: cleanString(dbInsight.what_to_pitch || ""),
+    urgencySignals: (dbInsight.urgency_signals || []).map((s: string) => cleanString(String(s))).filter(Boolean),
+    talkingPoints: (dbInsight.talking_points || []).map((p: string) => cleanString(String(p))).filter(Boolean),
     opportunityScore: dbInsight.opportunity_score,
     generatedAt: dbInsight.generated_at,
   }

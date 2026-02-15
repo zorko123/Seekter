@@ -1,0 +1,16 @@
+# Playwright image includes Chromium and system deps
+FROM mcr.microsoft.com/playwright:v1.49.0-noble
+
+WORKDIR /app
+
+COPY package*.json ./
+RUN npm ci --omit=dev
+
+COPY tsconfig.json ./
+COPY src ./src
+RUN npm run build
+
+EXPOSE 4000
+ENV PORT=4000
+
+CMD ["npm", "start"]

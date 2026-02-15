@@ -5,13 +5,14 @@
  * Uses OpenAI GPT models exclusively.
  */
 
-import type { Lead, AiInsight, AIModel, AIVerification } from "@/lib/seekter/types"
+import type { Lead, WebsiteLead, ClientLead, AiInsight, AIModel, AIVerification } from "@/lib/seekter/types"
 
 interface AIServiceOptions {
   apiKey?: string
   model?: AIModel | string
   tone?: string
   focusArea?: string
+  serviceExpertise?: string | null // User's service expertise (e.g., "Webflow", "design", "automation")
 }
 
 interface LeadEvaluationInput {
@@ -546,8 +547,8 @@ export async function generateInsightOpenAI(
     throw new Error("OpenAI API key is required")
   }
 
-  // Build the prompt with tone and focus area
-  const prompt = buildPrompt(lead, options.tone, options.focusArea)
+  // Build the prompt with tone, focus area, and service expertise
+  const prompt = buildPrompt(lead, options.tone, options.focusArea, options.serviceExpertise)
 
   // Get the actual API model ID
   const apiModel = MODEL_API_MAP[model] || "gpt-4o"
@@ -590,16 +591,81 @@ export async function generateInsightOpenAI(
 
   // Parse the AI response (it should be JSON)
   try {
-    const parsed = JSON.parse(aiResponse)
+    // Clean up response if it has markdown code blocks
+    let cleanResponse = aiResponse.trim()
+    if (cleanResponse.startsWith("```json")) {
+      cleanResponse = cleanResponse.slice(7)
+    }
+    if (cleanResponse.startsWith("```")) {
+      cleanResponse = cleanResponse.slice(3)
+    }
+    if (cleanResponse.endsWith("```")) {
+      cleanResponse = cleanResponse.slice(0, -3)
+    }
+    cleanResponse = cleanResponse.trim()
+
+    const parsed = JSON.parse(cleanResponse)
+    
+    // Clean strings to remove any JSON artifacts - apply multiple times
+    const cleanString = (str: string | undefined): string => {
+      if (!str) return ""
+      let cleaned = String(str).trim()
+      
+      // Apply cleaning multiple times to catch nested issues
+      for (let i = 0; i < 5; i++) {
+        const before = cleaned
+        
+        // Remove leading ": " if present (can be multiple)
+        while (cleaned.startsWith(": ")) {
+          cleaned = cleaned.slice(2).trim()
+        }
+        
+        // Remove leading quotes (single or double) - even without trailing quotes
+        while (cleaned.startsWith('"') || cleaned.startsWith("'")) {
+          cleaned = cleaned.slice(1).trim()
+        }
+        
+        // Remove trailing quotes (single or double) - even without leading quotes
+        while (cleaned.endsWith('"') || cleaned.endsWith("'")) {
+          cleaned = cleaned.slice(0, -1).trim()
+        }
+        
+        // Remove trailing comma if present
+        while (cleaned.endsWith(",")) {
+          cleaned = cleaned.slice(0, -1).trim()
+        }
+        
+        // Remove JSON array artifacts
+        cleaned = cleaned.replace(/^Signals":\s*\[?\s*/i, "")
+        cleaned = cleaned.replace(/^Points":\s*\[?\s*/i, "")
+        cleaned = cleaned.replace(/\s*\]\s*,?\s*$/g, "")
+        
+        // If no changes, break early
+        if (cleaned === before) break
+      }
+      
+      return cleaned.trim()
+    }
+
+    const cleanArray = (arr: any[] | undefined): string[] => {
+      if (!Array.isArray(arr)) return []
+      return arr
+        .map(item => cleanString(String(item)))
+        .filter(Boolean)
+    }
+    
+    // Use the actual lead's opportunity score, not what the AI generated
+    const actualOpportunityScore = lead.opportunityScore || lead.confidenceScore || calculateOpportunityScore(lead)
+    
     return {
       leadId: lead.id,
       leadName: lead.businessName,
       source: lead.source,
-      summary: parsed.summary || "No summary provided",
-      whatToPitch: parsed.whatToPitch || "No pitch suggestion",
-      urgencySignals: parsed.urgencySignals || [],
-      talkingPoints: parsed.talkingPoints || [],
-      opportunityScore: parsed.opportunityScore || calculateOpportunityScore(lead),
+      summary: cleanString(parsed.summary) || "No summary provided",
+      whatToPitch: cleanString(parsed.whatToPitch) || "No pitch suggestion",
+      urgencySignals: cleanArray(parsed.urgencySignals),
+      talkingPoints: cleanArray(parsed.talkingPoints),
+      opportunityScore: actualOpportunityScore, // Always use the actual lead's score
     }
   } catch (error) {
     // If parsing fails, try to extract information from text
@@ -610,7 +676,7 @@ export async function generateInsightOpenAI(
 /**
  * Build the prompt for AI
  */
-function buildPrompt(lead: Lead, tone: string = "professional", focusArea: string = "all"): string {
+function buildPrompt(lead: Lead, tone: string = "professional", focusArea: string = "all", serviceExpertise?: string | null): string {
   const toneInstruction = tone === "professional" 
     ? "Use a professional and business-focused tone."
     : tone === "friendly"
@@ -622,54 +688,158 @@ function buildPrompt(lead: Lead, tone: string = "professional", focusArea: strin
   const focusInstruction = focusArea === "all"
     ? ""
     : `Focus specifically on ${focusArea} improvements and opportunities.`
+
+  // Build expertise instruction - only add if expertise is provided
+  let expertiseInstruction = ""
+  if (serviceExpertise && serviceExpertise.trim()) {
+    const expertise = serviceExpertise.trim()
+    if (lead.source === "website") {
+      expertiseInstruction = `\n\nIMPORTANT - Service Expertise: You are a ${expertise} specialist. Tailor all insights, pitches, and talking points to focus on what you can offer as a ${expertise} professional. When suggesting improvements or services, emphasize ${expertise}-specific solutions and opportunities.`
+    } else {
+      // For client leads (no website), focus on creating/improving their online presence with this expertise
+      expertiseInstruction = `\n\nIMPORTANT - Service Expertise: You are a ${expertise} specialist. Since this business has no website, focus on how you can help them create or improve their online presence using ${expertise}. Tailor all insights, pitches, and talking points to emphasize ${expertise}-specific solutions for building their web presence.`
+    }
+  }
   if (lead.source === "website") {
+    const websiteLead = lead as WebsiteLead
+    
+    // Build technologies list
+    const technologiesList: string[] = []
+    if (websiteLead.technologies) {
+      if (websiteLead.technologies.cms?.length) {
+        technologiesList.push(`CMS: ${websiteLead.technologies.cms.map(t => t.name).join(", ")}`)
+      }
+      if (websiteLead.technologies.hosting?.length) {
+        technologiesList.push(`Hosting: ${websiteLead.technologies.hosting.map(t => t.name).join(", ")}`)
+      }
+      if (websiteLead.technologies.analytics?.length) {
+        technologiesList.push(`Analytics: ${websiteLead.technologies.analytics.map(t => t.name).join(", ")}`)
+      }
+      if (websiteLead.technologies.marketing?.length) {
+        technologiesList.push(`Marketing: ${websiteLead.technologies.marketing.map(t => t.name).join(", ")}`)
+      }
+      if (websiteLead.technologies.ecommerce?.length) {
+        technologiesList.push(`E-commerce: ${websiteLead.technologies.ecommerce.map(t => t.name).join(", ")}`)
+      }
+      if (websiteLead.technologies.crm?.length) {
+        technologiesList.push(`CRM: ${websiteLead.technologies.crm.map(t => t.name).join(", ")}`)
+      }
+      if (websiteLead.technologies.emailMarketing?.length) {
+        technologiesList.push(`Email Marketing: ${websiteLead.technologies.emailMarketing.map(t => t.name).join(", ")}`)
+      }
+    }
+    
+    // Build scoring breakdown
+    const scoringInfo = websiteLead.scoringBreakdown && "domainTldCheck" in websiteLead.scoringBreakdown
+      ? `Scoring Breakdown:
+- Domain/TLD Check: ${websiteLead.scoringBreakdown.domainTldCheck}/20
+- Clean Homepage URL: ${websiteLead.scoringBreakdown.cleanHomepageUrl}/10
+- HTML Fetched: ${websiteLead.scoringBreakdown.htmlFetched}/10
+- Commercial CTAs: ${websiteLead.scoringBreakdown.commercialCtas}/15
+- Business Identity: ${websiteLead.scoringBreakdown.businessIdentity}/15
+- CMS Detected: ${websiteLead.scoringBreakdown.cmsDetected}/5
+- Performance: ${websiteLead.scoringBreakdown.performanceOk}/5
+- AI Decision: ${websiteLead.scoringBreakdown.aiDecision}/15
+- Total Score: ${websiteLead.scoringBreakdown.total}/100`
+      : ""
+    
+    const actualOpportunityScore = websiteLead.opportunityScore || websiteLead.confidenceScore || calculateOpportunityScore(websiteLead)
+    
     return `Analyze this business website opportunity:
 
-Business: ${lead.businessName}
-Website: ${lead.websiteUrl}
-Platform: ${lead.platform}
-Category: ${lead.category}
-Location: ${lead.location}
+Business: ${websiteLead.businessName}
+Website: ${websiteLead.websiteUrl}
+Platform: ${websiteLead.platform}
+Category: ${websiteLead.category}
+Location: ${websiteLead.location}
+${websiteLead.email ? `Email: ${websiteLead.email}` : ""}
+${websiteLead.phone ? `Phone: ${websiteLead.phone}` : ""}
+
 Quality Signals:
-- Has Meta Description: ${lead.qualitySignals?.hasMetaDescription ? "Yes" : "No"}
-- Has Open Graph: ${lead.qualitySignals?.hasOpenGraph ? "Yes" : "No"}
-- Mobile Friendly: ${lead.qualitySignals?.mobileFriendly ? "Yes" : "No"}
-- Load Speed: ${lead.qualitySignals?.loadSpeed || "Unknown"}
-Opportunity Score: ${lead.opportunityScore || "N/A"}
+- Has Meta Description: ${websiteLead.qualitySignals?.hasMetaDescription ? "Yes" : "No"}
+- Has Open Graph: ${websiteLead.qualitySignals?.hasOpenGraph ? "Yes" : "No"}
+- Mobile Friendly: ${websiteLead.qualitySignals?.mobileFriendly ? "Yes" : "No"}
+- Load Speed: ${websiteLead.qualitySignals?.loadSpeed || "Unknown"}
+
+${technologiesList.length > 0 ? `Technologies Detected:\n${technologiesList.join("\n")}\n` : ""}
+${scoringInfo ? `${scoringInfo}\n` : ""}
+Opportunity Score: ${actualOpportunityScore}
+${websiteLead.aiReason ? `AI Verification Reason: ${websiteLead.aiReason}` : ""}
+${websiteLead.aiDecision ? `AI Decision: ${websiteLead.aiDecision} (Confidence: ${websiteLead.aiConfidence || "N/A"})` : ""}
 
 ${toneInstruction}
-${focusInstruction}
+${focusInstruction}${expertiseInstruction}
+
+CRITICAL: The Opportunity Score above (${actualOpportunityScore}) is the ACTUAL score for this lead. You MUST use this exact score (${actualOpportunityScore}) in:
+1. Your summary text when mentioning the score
+2. The "opportunityScore" field in your JSON response
+
+Do NOT make up a different score. Always reference the provided score of ${actualOpportunityScore}.
 
 Generate a JSON response with:
 {
-  "summary": "Brief summary of the opportunity (2-3 sentences)",
+  "summary": "Brief summary of the opportunity (2-3 sentences). When mentioning the score, use the exact score: ${actualOpportunityScore}",
   "whatToPitch": "What services to pitch (1-2 sentences)",
   "urgencySignals": ["signal1", "signal2", "signal3"],
   "talkingPoints": ["point1", "point2", "point3"],
-  "opportunityScore": 75
+  "opportunityScore": ${actualOpportunityScore}
 }`
   } else {
-    return `Analyze this local business opportunity (no website):
+    const clientLead = lead as ClientLead
+    
+    // Build scoring breakdown
+    const scoringInfo = clientLead.scoringBreakdown && "baseScore" in clientLead.scoringBreakdown
+      ? `Scoring Breakdown:
+- Base Score: ${clientLead.scoringBreakdown.baseScore}/50
+- Reviews Bonus: ${clientLead.scoringBreakdown.reviewsBonus}/15
+- Rating Bonus: ${clientLead.scoringBreakdown.ratingBonus}/10
+- Contact Bonus: ${clientLead.scoringBreakdown.contactBonus}/15
+- Online Presence Bonus: ${clientLead.scoringBreakdown.onlinePresenceBonus}/10
+- AI Decision: ${clientLead.scoringBreakdown.aiDecision}/15
+- Total Score: ${clientLead.scoringBreakdown.total}/100`
+      : ""
+    
+    const onlinePresenceInfo = clientLead.onlinePresence?.details?.length
+      ? `Online Presence: ${clientLead.onlinePresence.details.join(", ")}`
+      : clientLead.onlinePresence?.hasPresence
+      ? "Has online presence (details not specified)"
+      : "No significant online presence"
+    
+    const actualOpportunityScore = clientLead.opportunityScore || clientLead.confidenceScore || calculateOpportunityScore(clientLead)
+    
+    return `Analyze this local business opportunity (Find Clients):
 
-Business: ${lead.businessName}
-Category: ${lead.category}
-Location: ${lead.location}
-Address: ${lead.address}
-Phone: ${lead.phone || "N/A"}
-Reviews: ${lead.reviewsCount || 0}
-Rating: ${lead.rating || "N/A"}
-Opportunity Score: ${lead.opportunityScore || "N/A"}
+Business: ${clientLead.businessName}
+Category: ${clientLead.category}
+Location: ${clientLead.location}
+Address: ${clientLead.address}
+${clientLead.phone ? `Phone: ${clientLead.phone}` : ""}
+${clientLead.email ? `Email: ${clientLead.email}` : ""}
+Reviews: ${clientLead.reviewsCount || 0}
+Rating: ${clientLead.rating || "N/A"}
+${clientLead.website ? `Website: ${clientLead.website}` : "No website"}
+${onlinePresenceInfo}
+${scoringInfo ? `\n${scoringInfo}` : ""}
+Opportunity Score: ${actualOpportunityScore}
+${clientLead.aiReason ? `AI Verification Reason: ${clientLead.aiReason}` : ""}
+${clientLead.aiDecision ? `AI Decision: ${clientLead.aiDecision} (Confidence: ${clientLead.aiConfidence || "N/A"})` : ""}
 
 ${toneInstruction}
-${focusInstruction}
+${focusInstruction}${expertiseInstruction}
+
+CRITICAL: The Opportunity Score above (${actualOpportunityScore}) is the ACTUAL score for this lead. You MUST use this exact score (${actualOpportunityScore}) in:
+1. Your summary text when mentioning the score
+2. The "opportunityScore" field in your JSON response
+
+Do NOT make up a different score. Always reference the provided score of ${actualOpportunityScore}.
 
 Generate a JSON response with:
 {
-  "summary": "Brief summary of the opportunity (2-3 sentences)",
+  "summary": "Brief summary of the opportunity (2-3 sentences). When mentioning the score, use the exact score: ${actualOpportunityScore}",
   "whatToPitch": "What services to pitch (1-2 sentences)",
   "urgencySignals": ["signal1", "signal2", "signal3"],
   "talkingPoints": ["point1", "point2", "point3"],
-  "opportunityScore": 75
+  "opportunityScore": ${actualOpportunityScore}
 }`
   }
 }
@@ -733,50 +903,3 @@ function calculateOpportunityScore(lead: Lead): number {
   }
 }
 
-/**
- * Mock insight generation (for development/testing)
- */
-export async function generateInsightMock(
-  lead: Lead
-): Promise<Omit<AiInsight, "id" | "generatedAt">> {
-  if (lead.source === "website") {
-    return {
-      leadId: lead.id,
-      leadName: lead.businessName,
-      source: "website",
-      summary: `This ${lead.category.toLowerCase()} website is built on ${lead.platform} but could benefit from improvements. The site has ${lead.opportunityScore || 60}% opportunity score.`,
-      whatToPitch: `Website redesign with modern UI/UX, ${lead.platform === "WordPress" ? "migration to Webflow" : "performance optimization"}, mobile optimization, and SEO improvements.`,
-      urgencySignals: [
-        lead.qualitySignals?.loadSpeed === "slow" ? "Slow load speed" : "",
-        !lead.qualitySignals?.mobileFriendly ? "No mobile optimization" : "",
-        "Outdated design",
-      ].filter(Boolean),
-      talkingPoints: [
-        `Your current site has a ${lead.opportunityScore || 60}% opportunity score`,
-        `Modern redesign could increase conversions by 40%`,
-        `${lead.platform} migration would improve performance`,
-      ],
-      opportunityScore: lead.opportunityScore || 60,
-    }
-  } else {
-    return {
-      leadId: lead.id,
-      leadName: lead.businessName,
-      source: "no-website",
-      summary: `Local ${lead.category.toLowerCase()} business with ${lead.reviewsCount || 0} reviews and ${lead.rating || 0} rating has no website. Strong local presence but missing online presence.`,
-      whatToPitch: `Complete website build with online booking system, SEO optimization, and local search optimization to capture local traffic.`,
-      urgencySignals: [
-        lead.reviewsCount && lead.reviewsCount > 50 ? "High review count" : "",
-        lead.rating && lead.rating > 4 ? "High rating" : "",
-        "No website",
-        "Missing online presence",
-      ].filter(Boolean),
-      talkingPoints: [
-        `You have ${lead.reviewsCount || 0} reviews but no website to convert visitors`,
-        `Online presence could capture 200+ monthly searches`,
-        `Website would improve customer engagement`,
-      ],
-      opportunityScore: lead.opportunityScore || 70,
-    }
-  }
-}

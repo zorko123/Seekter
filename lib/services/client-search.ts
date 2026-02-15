@@ -5,14 +5,14 @@
  * Uses Google Maps Places API for real searches.
  */
 
-import type { SearchCriteria, NoWebsiteLead, AIDecision, ClientScoringBreakdown } from "@/lib/seekter/types"
-import { shouldFilterUrl } from "./url-classifier"
+import type { SearchCriteria, ClientLead, AIDecision, ClientScoringBreakdown } from "@/lib/seekter/types"
+import { shouldFilterUrl, isRejectedEmail } from "./url-classifier"
 import { evaluateClientLeadWithAI } from "./ai-service"
 
 // Rejected lead interface for tracking
 export interface RejectedClientLead {
   id: string
-  source: 'no-website'
+  source: 'client'
   businessName: string
   websiteUrl?: string | null
   rejectionReason: string
@@ -234,15 +234,18 @@ interface ClientSearchOptions {
   apiKey?: string
   openaiApiKey?: string
   aiModel?: string
+  maxApiCallsPerScan?: number
 }
 
 /**
- * Search for businesses using Google Maps Places API
+ * Search for businesses using Google Maps Places API (single page)
+ * Returns results from one API call and indicates if more pages are available
  */
-export async function searchClientsGoogleMaps(
+async function searchClientsGoogleMapsPage(
   criteria: SearchCriteria,
-  options: ClientSearchOptions
-): Promise<NoWebsiteLead[]> {
+  options: ClientSearchOptions,
+  pageToken?: string | null
+): Promise<{ results: ClientLead[]; nextPageToken?: string | null; totalPlacesProcessed: number }> {
   const { apiKey } = options
   
   if (!apiKey) {
@@ -262,19 +265,29 @@ export async function searchClientsGoogleMaps(
   // Use POST requests with header-based API key
   const searchUrl = `https://places.googleapis.com/v1/places:searchText`
   
-  console.log(`[Google Maps API] Searching for: "${query}"`)
+  // Google Places API (New) max pageSize is 20
+  const pageSize = 20
+  
+  const requestBody: any = {
+    textQuery: query,
+    pageSize: pageSize,
+  }
+  
+  // Add pageToken if provided (for pagination)
+  if (pageToken) {
+    requestBody.pageToken = pageToken
+  }
+  
+  console.log(`[Google Maps API] Searching for: "${query}"${pageToken ? ` (page token: ${pageToken.substring(0, 20)}...)` : ''}`)
   
   const response = await fetch(searchUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "X-Goog-Api-Key": apiKey,
-      "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.websiteUri,places.rating,places.userRatingCount,places.types,places.location,places.editorialSummary,places.businessStatus"
+      "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.websiteUri,places.rating,places.userRatingCount,places.types,places.location,places.editorialSummary,places.businessStatus,nextPageToken"
     },
-    body: JSON.stringify({
-      textQuery: query,
-      maxResultCount: criteria.maxResults || 20,
-    }),
+    body: JSON.stringify(requestBody),
   })
   
   if (!response.ok) {
@@ -293,13 +306,16 @@ export async function searchClientsGoogleMaps(
   }
   
   const places = data.places || []
-  console.log(`[Google Maps API] Found ${places.length} results`)
+  const nextPageToken = data.nextPageToken || null
+  console.log(`[Google Maps API] Found ${places.length} results${nextPageToken ? ' (more pages available)' : ' (no more pages)'}`)
 
   // Process results
-  const results: NoWebsiteLead[] = []
+  const results: ClientLead[] = []
   const { openaiApiKey, aiModel } = options
+  let placesProcessed = 0 // Track total places processed (including filtered)
   
   for (const place of places) {
+    placesProcessed++ // Count every place we process, even if filtered
     try {
       const businessName = place.displayName?.text || place.displayName || "Unknown"
       // Extract place ID - new API might return full path like "places/ChIJ..." or just "ChIJ..."
@@ -375,8 +391,18 @@ export async function searchClientsGoogleMaps(
           ? `${place.businessStatus === "OPERATIONAL" ? "Operating" : place.businessStatus} business. Categories: ${placeTypes.slice(0, 3).join(", ")}`
           : undefined)
       
+      // Filter rejected emails BEFORE contact check and other processing
+      // Rejected emails are completely filtered out - never shown to users
+      let validEmail = details.email
+      
+      if (validEmail && isRejectedEmail(validEmail)) {
+        console.log(`[Client Search] Found rejected email pattern: ${validEmail} - filtering out completely (not shown to users)`)
+        validEmail = undefined
+      }
+      
       // STAGE 2: Contact-based filtering
       // Reject if no phone AND no website (can't contact them)
+      // Note: Email is not used for contact check in client search (phone OR website is sufficient)
       if (!phone && !website) {
         console.log(`[Client Search] Skipping lead without contact info: ${businessName}`)
         addRejectedClientLead({
@@ -406,13 +432,13 @@ export async function searchClientsGoogleMaps(
         try {
           console.log(`[AI Verification] Running AI evaluation for client: ${businessName}`)
           
-          // Prepare lead data for AI evaluation
-          const leadData: NoWebsiteLead = {
+          // Prepare lead data for AI evaluation (use valid email, not rejected)
+          const leadData: ClientLead = {
             id: `temp-${Date.now()}`,
-            source: "no-website",
+            source: "client",
             businessName,
             phone,
-            email: details.email,
+            email: validEmail, // Use valid email for AI evaluation
             address,
             location: criteria.city || address.split(",")[0],
             category,
@@ -433,7 +459,7 @@ export async function searchClientsGoogleMaps(
               category,
               address,
               phone,
-              email: details.email,
+              email: validEmail, // Use valid email for AI evaluation
               reviewsCount: place.userRatingCount || 0,
               rating: place.rating || 0,
               onlinePresence: onlinePresence.details || [],
@@ -508,10 +534,10 @@ export async function searchClientsGoogleMaps(
       
       results.push({
         id: `client-${Date.now()}-${results.length}`,
-        source: "no-website",
+        source: "client",
         businessName,
         phone: phone || undefined,
-        email: details.email,
+        email: validEmail, // Only valid emails - rejected emails are never shown
         address,
         location: criteria.city || address.split(",")[0],
         category,
@@ -534,15 +560,103 @@ export async function searchClientsGoogleMaps(
         updatedAt: new Date().toISOString(),
       })
       
-      // Stop if we have enough results
-      if (results.length >= criteria.maxResults) break
+      // Don't break here - we'll handle maxResults in the paginated wrapper
     } catch (error) {
       console.error(`[Client Search] Error processing place ${place.id}:`, error)
       // Continue with next result
     }
   }
 
-  return results
+  return { results, nextPageToken, totalPlacesProcessed: placesProcessed }
+}
+
+/**
+ * Custom error for when no leads are found after extensive searching
+ */
+export class NoLeadsFoundError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "NoLeadsFoundError"
+  }
+}
+
+/**
+ * Search for businesses using Google Maps Places API
+ * Keeps searching until we get exactly maxResults good leads (or run out of results)
+ * Stops after 100 places processed or 5 API calls if no leads found
+ */
+export async function searchClientsGoogleMaps(
+  criteria: SearchCriteria,
+  options: ClientSearchOptions
+): Promise<{ results: ClientLead[]; apiCallsUsed: number }> {
+  // Clear rejected leads buffer for new search
+  clearRejectedClientLeads()
+
+  const maxResults = criteria.maxResults || 20
+  const allResults: ClientLead[] = []
+  let pageToken: string | null = null
+  const maxApiCalls = options.maxApiCallsPerScan || 5 // Use plan limit or default
+  const maxPlacesProcessed = Math.max(50, maxApiCalls * 20) // At least 50 places before stopping with no valid leads
+  let apiCallCount = 0
+  let totalPlacesProcessed = 0
+  
+  console.log(`[Client Search] Starting search for ${maxResults} leads`)
+
+  while (allResults.length < maxResults && apiCallCount < maxApiCalls && totalPlacesProcessed < maxPlacesProcessed) {
+    apiCallCount++
+    console.log(`[Client Search] Fetching page ${apiCallCount}, currently have ${allResults.length}/${maxResults} leads, processed ${totalPlacesProcessed} places`)
+    
+    const pageResult = await searchClientsGoogleMapsPage(criteria, options, pageToken)
+    
+    // Track total places processed (including filtered ones)
+    totalPlacesProcessed += pageResult.totalPlacesProcessed || 0
+    
+    // Add results from this page
+    allResults.push(...pageResult.results)
+    
+    // Update pagination token
+    pageToken = pageResult.nextPageToken || null
+    
+    console.log(`[Client Search] Page complete: got ${pageResult.results.length} leads, total: ${allResults.length}/${maxResults}, processed ${totalPlacesProcessed} places`)
+    
+    // If we got no results from this page and no more pages, break
+    if (pageResult.results.length === 0 && !pageToken) {
+      console.log(`[Client Search] No more results available, stopping search`)
+      break
+    }
+    
+    // If we've reached the max, break
+    if (allResults.length >= maxResults) {
+      console.log(`[Client Search] Reached target of ${maxResults} leads, stopping search`)
+      break
+    }
+    
+    // If no more pages, break
+    if (!pageToken) {
+      console.log(`[Client Search] No more pages available, stopping search`)
+      break
+    }
+    
+    // Stop if we've processed 100 places and still have no results
+    if (totalPlacesProcessed >= maxPlacesProcessed && allResults.length === 0) {
+      console.log(`[Client Search] Processed ${totalPlacesProcessed} places with no valid leads, stopping search`)
+      break
+    }
+  }
+
+  // If no leads found after extensive searching, throw error
+  if (allResults.length === 0) {
+    const reason = totalPlacesProcessed >= maxPlacesProcessed 
+      ? `processed ${totalPlacesProcessed} places`
+      : `made ${apiCallCount} API calls`
+    throw new NoLeadsFoundError(`No leads found after ${reason}. All results were filtered or rejected. Please adjust your search criteria or navigate to lead navigation.`)
+  }
+
+  // Return only the requested number of results
+  const finalResults = allResults.slice(0, maxResults)
+  console.log(`[Client Search] Search complete: returning ${finalResults.length} leads (requested ${maxResults}), used ${apiCallCount} API calls`)
+  
+  return { results: finalResults, apiCallsUsed: apiCallCount }
 }
 
 /**
@@ -682,7 +796,7 @@ function addRejectedClientLead(params: {
 }): void {
   rejectedLeadsBuffer.push({
     id: `rejected-client-${Date.now()}-${rejectedLeadsBuffer.length}`,
-    source: 'no-website',
+    source: 'client',
     businessName: params.businessName,
     websiteUrl: params.websiteUrl || null,
     rejectionReason: params.rejectionReason,
@@ -693,89 +807,4 @@ function addRejectedClientLead(params: {
     aiConfidence: params.aiConfidence,
     createdAt: new Date().toISOString(),
   })
-}
-
-/**
- * Mock search (for development/testing)
- */
-export async function searchClientsMock(
-  criteria: SearchCriteria
-): Promise<NoWebsiteLead[]> {
-  // All business types from the UI
-  const businessTypes = [
-    "Restaurant", "Cafe", "Bar", "Bakery", "Food Truck", "Catering",
-    "Fitness & Gym", "Yoga Studio", "Pilates Studio", "CrossFit", "Martial Arts", "Dance Studio",
-    "Retail Store", "Clothing Store", "Jewelry Store", "Electronics Store", "Furniture Store",
-    "Healthcare", "Dentist", "Doctor", "Chiropractor", "Physical Therapy", "Veterinary",
-    "Legal Services", "Lawyer",
-    "Real Estate", "Real Estate Agent", "Property Management",
-    "Beauty & Salon", "Hair Salon", "Nail Salon", "Spa", "Barbershop",
-    "Automotive", "Car Repair", "Car Dealership",
-    "Education", "Tutoring", "Music School", "Art School",
-    "Photography", "Event Planning", "Wedding Services",
-    "Cleaning Services", "Landscaping", "Plumbing", "Electrical", "HVAC", "Construction", "Roofing",
-    "Accounting", "Financial Services", "Insurance", "Consulting",
-    "Marketing Agency", "Advertising Agency", "Design Agency"
-  ]
-
-  const results: NoWebsiteLead[] = []
-  let attempts = 0
-  const maxAttempts = criteria.maxResults * 3 // Try up to 3x to get enough results after filtering
-  
-  while (results.length < criteria.maxResults && attempts < maxAttempts) {
-    attempts++
-    
-    // Generate mock online presence for testing
-    const mockPlace = {
-      website: Math.random() > 0.5 ? `https://example${results.length + 1}.com` : null,
-    }
-    const onlinePresence = detectOnlinePresence(mockPlace, undefined, true)
-    
-    // Filter based on onlinePresence criteria (skip if "all" or undefined)
-    if (criteria.onlinePresence && criteria.onlinePresence !== "all") {
-      if (criteria.onlinePresence === "has-online-presence" && !onlinePresence.hasPresence) {
-        continue
-      }
-      if (criteria.onlinePresence === "no-online-presence" && onlinePresence.hasPresence) {
-        continue
-      }
-    }
-    
-    const phone = `+1 (555) ${200 + results.length}-${2000 + results.length}`
-    const address = `${100 + results.length} Main St, ${criteria.city || `City ${results.length + 1}`}, State ${results.length + 1}`
-    const website = mockPlace.website
-    const category = criteria.niche || businessTypes[results.length % businessTypes.length]
-    
-    // Reject if missing all required fields: no phone AND no address AND no website AND no category
-    if (!phone && !address && !website && (!category || category === "General" || category.trim() === "")) {
-      continue
-    }
-    
-    // Filter out website URLs if they match excluded patterns
-    if (website && shouldFilterUrl(website)) {
-      continue
-    }
-    
-    results.push({
-      id: `client-${Date.now()}-${results.length}`,
-      source: "no-website" as const,
-      businessName: `Local ${criteria.niche || "Business"} ${results.length + 1}`,
-      phone,
-      email: `info${results.length + 1}@business.com`,
-      address,
-      location: criteria.city || `City ${results.length + 1}`,
-      category,
-      reviewsCount: Math.floor(Math.random() * 100) + 10,
-      rating: Number((Math.random() * 2 + 3).toFixed(1)),
-      website,
-      notes: "",
-      tags: [],
-      opportunityScore: 70 + (results.length % 30),
-      onlinePresence,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    })
-  }
-  
-  return results
 }

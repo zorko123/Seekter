@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server"
 import { getUserSettings, updateUserSettings } from "@/lib/supabase/queries/settings"
 import { requireAuthServer, getErrorStatus } from "@/lib/auth/helpers"
 import { createServerClient } from "@/lib/supabase/server"
+import { getAllowedAiModelsForPlan, getDefaultAiModelForPlan } from "@/lib/subscription/ai-model-limits"
+import type { AIModel } from "@/lib/seekter/types"
 
 export async function GET(request: NextRequest) {
   try {
@@ -32,6 +34,20 @@ export async function PATCH(request: NextRequest) {
       aiProvider?: string
       aiAutoMode?: boolean
     }>
+
+    if (updates.aiModel !== undefined) {
+      const { data: profile } = await supabase
+        .from("user_profiles")
+        .select("subscription_type, is_admin")
+        .eq("user_id", userId)
+        .single()
+      const plan = profile?.subscription_type ?? null
+      const isAdmin = profile?.is_admin ?? false
+      const allowed = getAllowedAiModelsForPlan(plan, isAdmin)
+      if (!allowed.includes(updates.aiModel as AIModel)) {
+        updates.aiModel = getDefaultAiModelForPlan(plan, isAdmin)
+      }
+    }
 
     const updatedSettings = await updateUserSettings(userId, updates, supabase)
     return NextResponse.json({ settings: updatedSettings })

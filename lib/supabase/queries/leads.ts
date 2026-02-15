@@ -1,12 +1,12 @@
 import { supabase } from "../client"
 import type { SupabaseClient } from "@supabase/supabase-js"
-import type { Lead, WebsiteLead, NoWebsiteLead } from "@/lib/seekter/types"
+import type { Lead, WebsiteLead, ClientLead } from "@/lib/seekter/types"
 import { normalizeDomain } from "@/lib/services/url-classifier"
 
 export async function getLeads(
   userId: string, 
   filters?: {
-    source?: "website" | "no-website"
+    source?: "website" | "client"
     status?: string
     searchQuery?: string
     isSaved?: boolean
@@ -72,7 +72,7 @@ export async function getClientResults(
 export async function getSavedLeads(
   userId: string, 
   filters?: {
-    source?: "website" | "no-website"
+    source?: "website" | "client"
     status?: string
     searchQuery?: string
   },
@@ -157,14 +157,17 @@ export async function saveSearchResults(
   userId: string,
   leads: Omit<Lead, "id" | "createdAt" | "updatedAt">[],
   resultSource: "find-websites" | "find-clients",
-  client?: SupabaseClient<any>
+  client?: SupabaseClient<any>,
+  userEmail?: string | null,
+  searchNiche?: string | null,
+  searchCity?: string | null
 ) {
   const db = client || supabase
   
   // Get all existing leads for this user (both saved and unsaved) to check for duplicates
   const { data: existingLeads, error: fetchError } = await db
     .from("leads")
-    .select("id, website_url, business_name, location, source, is_saved, result_source")
+    .select("id, website_url, website, business_name, location, source, is_saved, result_source")
     .eq("user_id", userId)
 
   if (fetchError) throw fetchError
@@ -175,16 +178,19 @@ export async function saveSearchResults(
 
   // Build lookup maps from existing leads
   existingLeads?.forEach(lead => {
-    if (lead.source === "website" && lead.website_url) {
-      const normalizedDomain = normalizeDomain(lead.website_url)
+    // Add website URLs from both website and client leads
+    // Check website_url (for website leads) and website (for client leads)
+    const websiteUrl = lead.website_url || lead.website
+    if (websiteUrl) {
+      const normalizedDomain = normalizeDomain(websiteUrl)
       if (!websiteUrlMap.has(normalizedDomain)) {
         websiteUrlMap.set(normalizedDomain, lead.id)
       }
-    } else if (lead.source === "no-website") {
-      const key = `${lead.business_name.toLowerCase().trim()}|${lead.location.toLowerCase().trim()}`
-      if (!businessLocationMap.has(key)) {
-        businessLocationMap.set(key, lead.id)
-      }
+    }
+    // Add business name + location for both sources (for cross-source matching)
+    const key = `${lead.business_name.toLowerCase().trim()}|${lead.location.toLowerCase().trim()}`
+    if (!businessLocationMap.has(key)) {
+      businessLocationMap.set(key, lead.id)
     }
   })
 
@@ -197,21 +203,30 @@ export async function saveSearchResults(
     let existingId = ""
     let reason = ""
 
-    if (lead.source === "website" && "websiteUrl" in lead) {
-      const websiteUrl = (lead as WebsiteLead).websiteUrl
-      if (websiteUrl) {
-        const normalizedDomain = normalizeDomain(websiteUrl)
-        const existingLeadId = websiteUrlMap.get(normalizedDomain)
-        if (existingLeadId) {
-          isDuplicate = true
-          existingId = existingLeadId
-          reason = `Duplicate website: ${normalizedDomain}`
-        } else {
-          // Add to map to prevent duplicates within the same batch
-          websiteUrlMap.set(normalizedDomain, "pending")
-        }
+    // Check for duplicates by website URL (works for both website and client leads with websites)
+    // Website leads use websiteUrl, client leads use website
+    const websiteUrl = ("websiteUrl" in lead && (lead as WebsiteLead).websiteUrl) 
+      ? (lead as WebsiteLead).websiteUrl 
+      : ("website" in lead && (lead as ClientLead).website) 
+        ? (lead as ClientLead).website 
+        : null
+    
+    if (websiteUrl) {
+      const normalizedDomain = normalizeDomain(websiteUrl)
+      const existingLeadId = websiteUrlMap.get(normalizedDomain)
+      if (existingLeadId) {
+        isDuplicate = true
+        existingId = existingLeadId
+        reason = `Duplicate website: ${normalizedDomain}`
+      } else {
+        // Add to map to prevent duplicates within the same batch
+        websiteUrlMap.set(normalizedDomain, "pending")
       }
-    } else if (lead.source === "no-website") {
+    }
+    
+    // Also check by business name + location (for cross-source matching)
+    // This catches cases where a client lead matches a website lead by business name
+    if (!isDuplicate) {
       const key = `${lead.businessName.toLowerCase().trim()}|${lead.location.toLowerCase().trim()}`
       const existingLeadId = businessLocationMap.get(key)
       if (existingLeadId) {
@@ -225,31 +240,47 @@ export async function saveSearchResults(
     }
 
     if (isDuplicate) {
-      // Mark as duplicate by adding tag
-      const duplicateLead = {
-        ...lead,
-        tags: [...(lead.tags || []), "duplicate"]
-      }
-      duplicateLeads.push({ lead: duplicateLead, existingId, reason })
+      duplicateLeads.push({ lead, existingId, reason })
     } else {
       newLeads.push(lead)
     }
   }
 
+  // Save duplicates to rejected_leads table
+  if (duplicateLeads.length > 0) {
+    const rejectedLeadsData = duplicateLeads.map(d => {
+      const websiteUrl = ("websiteUrl" in d.lead && (d.lead as WebsiteLead).websiteUrl) 
+        ? (d.lead as WebsiteLead).websiteUrl 
+        : ("website" in d.lead && (d.lead as ClientLead).website) 
+          ? (d.lead as ClientLead).website 
+          : null
+      
+      return {
+        user_id: userId,
+        user_email: userEmail || null,
+        source: d.lead.source,
+        business_name: d.lead.businessName,
+        website_url: websiteUrl || null,
+        rejection_reason: "Duplicate",
+        rejection_stage: "duplicate" as const,
+        search_niche: searchNiche || null,
+        search_city: searchCity || null,
+        tags: ["duplicate"],
+      }
+    })
+
+    // Save to rejected_leads (don't fail if this errors)
+    try {
+      await db.from("rejected_leads").insert(rejectedLeadsData)
+    } catch (error) {
+      console.error("Error saving duplicates to rejected_leads:", error)
+      // Continue execution even if saving duplicates fails
+    }
+  }
+
   // Only insert new, non-duplicate leads
   if (newLeads.length === 0) {
-    // Return duplicates with "duplicate" tag for UI display
-    return duplicateLeads.map(d => {
-      const leadData = transformLeadToDB(d.lead, userId, false, resultSource)
-      // Create a temporary lead object for display (won't be saved)
-      return {
-        ...d.lead,
-        id: `duplicate-${Date.now()}-${Math.random()}`,
-        tags: [...(d.lead.tags || []), "duplicate"],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      } as Lead
-    })
+    return []
   }
 
   const leadsData = newLeads.map(lead => transformLeadToDB(lead, userId, false, resultSource))
@@ -263,20 +294,8 @@ export async function saveSearchResults(
 
   const savedLeads = data?.map(transformLeadFromDB) || []
 
-  // Add duplicates to the results with "duplicate" tag for UI display
-  // These won't be saved to DB but will be shown in the UI
-  const duplicateLeadsForDisplay = duplicateLeads.map(d => {
-    return {
-      ...d.lead,
-      id: `duplicate-${d.existingId}-${Date.now()}`,
-      tags: [...(d.lead.tags || []), "duplicate"],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    } as Lead
-  })
-
-  // Return both saved leads and duplicates (duplicates will be marked with tag)
-  return [...savedLeads, ...duplicateLeadsForDisplay]
+  // Return only new leads (duplicates are filtered out and saved to rejected_leads)
+  return savedLeads
 }
 
 // Mark a search result as saved (move from results to saved leads)
@@ -491,9 +510,9 @@ function transformLeadFromDB(dbLead: any): Lead {
       scoringBreakdown: dbLead.scoring_breakdown || undefined,
     } as WebsiteLead
   } else {
-    const noWebsiteLead: NoWebsiteLead = {
+    const clientLead: ClientLead = {
       ...base,
-      source: "no-website",
+      source: "client",
       address: dbLead.address!,
       reviewsCount: dbLead.reviews_count || undefined,
       rating: dbLead.rating ? Number(dbLead.rating) : undefined,
@@ -511,10 +530,10 @@ function transformLeadFromDB(dbLead: any): Lead {
     
     // Parse onlinePresence from JSONB if it exists
     if (dbLead.online_presence) {
-      noWebsiteLead.onlinePresence = dbLead.online_presence as any
+      clientLead.onlinePresence = dbLead.online_presence as any
     }
     
-    return noWebsiteLead
+    return clientLead
   }
 }
 
@@ -565,21 +584,21 @@ function transformLeadToDB(
     base.confidence_tier = lead.confidenceTier || null
     base.scoring_breakdown = lead.scoringBreakdown || null
   } else {
-    const noWebsiteLead = lead as NoWebsiteLead
-    base.address = noWebsiteLead.address
-    base.reviews_count = noWebsiteLead.reviewsCount || null
-    base.rating = noWebsiteLead.rating || null
-    base.website = noWebsiteLead.website || null
-    base.online_presence = noWebsiteLead.onlinePresence || null
-    // AI Verification fields (for no-website leads)
-    base.ai_verified = noWebsiteLead.aiVerified || false
-    base.ai_decision = noWebsiteLead.aiDecision || null
-    base.ai_reason = noWebsiteLead.aiReason || null
-    base.ai_confidence = noWebsiteLead.aiConfidence || null
-    const score = noWebsiteLead.confidenceScore || noWebsiteLead.opportunityScore
+    const clientLead = lead as ClientLead
+    base.address = clientLead.address
+    base.reviews_count = clientLead.reviewsCount || null
+    base.rating = clientLead.rating || null
+    base.website = clientLead.website || null
+    base.online_presence = clientLead.onlinePresence || null
+    // AI Verification fields (for client leads)
+    base.ai_verified = clientLead.aiVerified || false
+    base.ai_decision = clientLead.aiDecision || null
+    base.ai_reason = clientLead.aiReason || null
+    base.ai_confidence = clientLead.aiConfidence || null
+    const score = clientLead.confidenceScore || clientLead.opportunityScore
     base.confidence_score = score ? Math.min(100, score) : null
-    base.confidence_tier = noWebsiteLead.confidenceTier || null
-    base.scoring_breakdown = noWebsiteLead.scoringBreakdown || null
+    base.confidence_tier = clientLead.confidenceTier || null
+    base.scoring_breakdown = clientLead.scoringBreakdown || null
   }
 
   return base

@@ -580,6 +580,8 @@ export const REJECTED_EMAIL_PATTERNS = [
   "@airbrake.io",
   "@raygun.io",
   "@honeybadger.io",
+  "@wixpress.com",           // Wix system emails
+  "@sentry-next.wixpress.com", // Wix Sentry monitoring emails
   "@noreply",
   "@no-reply",
   "@donotreply",

@@ -28,7 +28,9 @@ export async function generateAiInsight(leadId: string): Promise<AiInsight> {
       error.existingId = errorData.existingId
       throw error
     }
-    throw new Error(errorData.error || "Failed to generate AI insight")
+    const err: any = new Error(errorData.error || "Failed to generate AI insight")
+    if (errorData.upgradeRequired) err.upgradeRequired = true
+    throw err
   }
   const data = await response.json()
   return data.insight
@@ -40,7 +42,12 @@ export async function bulkGenerateAiInsights(leadIds: string[]): Promise<{ insig
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ leadIds }),
   })
-  if (!response.ok) throw new Error("Failed to generate AI insights")
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}))
+    const err: any = new Error(errorData.error || "Failed to generate AI insights")
+    if (errorData.upgradeRequired) err.upgradeRequired = true
+    throw err
+  }
   const data = await response.json()
   return { insights: data.insights, count: data.count }
 }

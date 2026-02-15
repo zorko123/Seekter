@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Badge } from "@/components/ui/badge"
 import { Globe, Users } from "lucide-react"
+import { TrendingNiches } from "@/components/app/TrendingNiches"
 
 const findWebsitesExamples = [
   {
@@ -220,7 +221,14 @@ export default function LeadNavigationPage() {
   const [activeTab, setActiveTab] = useState("websites")
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-1 flex-col gap-6 p-4 md:p-6">
+      <div className="flex flex-col gap-2">
+        <h1 className="text-2xl font-bold">Lead Navigation</h1>
+        <p className="text-muted-foreground">
+          Explore lead examples and best practices for finding websites and clients
+        </p>
+      </div>
+      <TrendingNiches />
       <Card>
         <CardHeader>
           <CardTitle>Lead Examples</CardTitle>

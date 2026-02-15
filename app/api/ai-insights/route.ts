@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams
 
     const filters = {
-      source: searchParams.get("source") as "website" | "no-website" | undefined,
+      source: searchParams.get("source") as "website" | "client" | undefined,
     }
 
     const insights = await getAiInsights(userId, filters, supabase)

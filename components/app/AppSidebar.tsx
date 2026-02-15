@@ -2,7 +2,6 @@
 
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { useTheme } from "next-themes"
 import { useEffect, useState } from "react"
 import {
   Globe,
@@ -13,12 +12,24 @@ import {
   MessageSquare,
   Settings,
   LogOut,
-  Ban,
   Navigation,
+  HelpCircle,
+  DollarSign,
+  Lock,
 } from "lucide-react"
 import { useAuth } from "@/contexts/AuthContext"
 import { Button } from "@/components/ui/button"
 import { showToast } from "@/lib/utils/toast"
+import { getUserProfile } from "@/lib/api/user-profile"
+import { getSubscriptionStatus } from "@/lib/api/subscription"
+import { NotificationDropdown } from "./NotificationDropdown"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import { cn } from "@/lib/utils"
 import {
   Sidebar,
   SidebarContent,
@@ -30,6 +41,7 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  useSidebar,
 } from "@/components/ui/sidebar"
 
 const primaryNav = [
@@ -57,11 +69,6 @@ const secondaryNav = [
     icon: Bookmark,
   },
   {
-    title: "Rejected Leads",
-    url: "/rejected-leads",
-    icon: Ban,
-  },
-  {
     title: "Search History",
     url: "/search-history",
     icon: History,
@@ -75,24 +82,66 @@ const secondaryNav = [
     title: "Lead Navigation",
     url: "/lead-navigation",
     icon: Navigation,
+    trialLocked: true,
+  },
+  {
+    title: "Monetization Hub",
+    url: "/monetization-hub",
+    icon: DollarSign,
+    trialLocked: true,
   },
   {
     title: "Settings",
     url: "/settings",
     icon: Settings,
   },
+  {
+    title: "Help Center",
+    url: "/help-center",
+    icon: HelpCircle,
+  },
 ]
 
 export function AppSidebar() {
   const pathname = usePathname()
   const { signOut, user } = useAuth()
-  const { theme, resolvedTheme } = useTheme()
   const [mounted, setMounted] = useState(false)
+  const [userName, setUserName] = useState<string | null>(null)
+  const [isTrialLocked, setIsTrialLocked] = useState<boolean | null>(null)
+  const { state } = useSidebar()
+  const isCollapsed = state === "collapsed"
 
   // Avoid hydration mismatch by only rendering logo after mount
   useEffect(() => {
     setMounted(true)
   }, [])
+
+  // Fetch user name from profile
+  useEffect(() => {
+    if (user) {
+      getUserProfile()
+        .then((profile) => {
+          setUserName(profile.name || user.email?.split("@")[0] || "User")
+        })
+        .catch(() => {
+          // Fallback to email username if profile fetch fails
+          setUserName(user.email?.split("@")[0] || "User")
+        })
+    }
+  }, [user])
+
+  // Fetch subscription to lock Lead Navigation & Monetization Hub for trial users
+  useEffect(() => {
+    if (!user) {
+      setIsTrialLocked(null)
+      return
+    }
+    getSubscriptionStatus()
+      .then((data) => {
+        setIsTrialLocked(data.subscription?.isTrialActive === true)
+      })
+      .catch(() => setIsTrialLocked(false))
+  }, [user])
 
   const handleSignOut = async () => {
     try {
@@ -103,38 +152,36 @@ export function AppSidebar() {
     }
   }
 
-  // Determine which logo to use based on theme
-  // resolvedTheme accounts for system theme preference
-  // Light theme (white background) → seekter-white.png
-  // Dark theme (dark background) → seekter-black.png
-  const isDark = mounted && (resolvedTheme === "dark" || theme === "dark")
-  const logoSrc = isDark ? "/seekter-black.png" : "/seekter-white.png"
-
   return (
-    <Sidebar>
+    <Sidebar collapsible="icon">
       <SidebarHeader className="border-b border-sidebar-border">
-        <div className="flex items-center gap-2 px-2 py-4">
-          <div className="flex h-10 w-10 items-center justify-center shrink-0">
+        <div className={cn(
+          "flex items-center gap-2 px-2 py-4",
+          isCollapsed && "justify-center"
+        )}>
+          <div className="flex h-[30px] w-[30px] items-center justify-center shrink-0">
             {mounted ? (
               <img
-                src={logoSrc}
+                src="/Seekter-logo.svg"
                 alt="Seekter Logo"
                 className="object-contain"
-                style={{ width: '40px', height: '40px' }}
+                style={{ width: '30px', height: '30px' }}
               />
             ) : (
-              <div className="w-10 h-10 bg-muted animate-pulse rounded" />
+              <div className="w-[30px] h-[30px] bg-muted animate-pulse rounded" />
             )}
           </div>
-          <div className="flex flex-col">
-            <span className="text-sm font-semibold">Seekter</span>
-            <span className="text-xs text-muted-foreground">Lead Discovery</span>
-          </div>
+          {!isCollapsed && (
+            <div className="flex flex-col">
+              <span className="text-sm font-semibold text-foreground">Seekter</span>
+              <span className="text-xs text-muted-foreground">Lead Discovery</span>
+            </div>
+          )}
         </div>
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
-          <SidebarGroupLabel>Main</SidebarGroupLabel>
+          {!isCollapsed && <SidebarGroupLabel>Main</SidebarGroupLabel>}
           <SidebarGroupContent>
             <SidebarMenu>
               {primaryNav.map((item) => (
@@ -155,45 +202,88 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         <SidebarGroup>
-          <SidebarGroupLabel>Tools</SidebarGroupLabel>
+          {!isCollapsed && <SidebarGroupLabel>Tools</SidebarGroupLabel>}
           <SidebarGroupContent>
             <SidebarMenu>
-              {secondaryNav.map((item) => (
-                <SidebarMenuItem key={item.title}>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={pathname === item.url}
-                    tooltip={item.title}
-                  >
-                    <Link href={item.url}>
-                      <item.icon />
-                      <span>{item.title}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
+              {secondaryNav.map((item) => {
+                const locked = "trialLocked" in item && item.trialLocked && isTrialLocked === true
+                return (
+                  <SidebarMenuItem key={item.title}>
+                    {locked ? (
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <SidebarMenuButton
+                              asChild
+                              isActive={false}
+                              className={cn(
+                                "opacity-70 text-muted-foreground hover:text-muted-foreground"
+                              )}
+                            >
+                              <Link href="/pricing" className="flex items-center gap-2">
+                                <Lock className="h-4 w-4 shrink-0" />
+                                <span>{item.title}</span>
+                              </Link>
+                            </SidebarMenuButton>
+                          </TooltipTrigger>
+                          <TooltipContent side="right">
+                            <p>Upgrade to get access</p>
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    ) : (
+                      <SidebarMenuButton
+                        asChild
+                        isActive={pathname === item.url}
+                        tooltip={item.title}
+                      >
+                        <Link href={item.url}>
+                          <item.icon />
+                          <span>{item.title}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    )}
+                  </SidebarMenuItem>
+                )
+              })}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter className="border-t border-sidebar-border p-4 space-y-2">
+      <SidebarFooter className="border-t border-sidebar-border p-2">
         {user && (
-          <div className="px-2 py-1">
-            <p className="text-xs text-muted-foreground truncate">{user.email}</p>
-          </div>
+          <>
+            {!isCollapsed && (
+              <div className="flex items-center justify-between px-2 py-1 mb-2">
+                <p className="text-xs font-semibold text-muted-foreground truncate">
+                  Welcome, {userName || user.email?.split("@")[0] || "User"}
+                </p>
+                <NotificationDropdown />
+              </div>
+            )}
+            {isCollapsed && (
+              <div className="mb-2">
+                <NotificationDropdown />
+              </div>
+            )}
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  onClick={handleSignOut}
+                  tooltip="Sign out"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>Sign out</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+            {!isCollapsed && (
+              <p className="text-xs text-muted-foreground px-2 pt-2">
+                © 2026 Seekter. All rights reserved.
+              </p>
+            )}
+          </>
         )}
-        <Button
-          variant="ghost"
-          size="sm"
-          className="w-full justify-start"
-          onClick={handleSignOut}
-        >
-          <LogOut className="mr-2 h-4 w-4" />
-          Sign out
-        </Button>
-        <p className="text-xs text-muted-foreground px-2">
-          © 2024 Seekter. All rights reserved.
-        </p>
       </SidebarFooter>
     </Sidebar>
   )

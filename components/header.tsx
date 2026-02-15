@@ -3,26 +3,20 @@ import Link from 'next/link'
 import { Menu, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ThemeToggle } from '@/components/theme-toggle'
-import { useTheme } from 'next-themes'
-import React, { useEffect, useState } from 'react'
+import React from 'react'
 import { cn } from '@/lib/utils'
 
 const menuItems = [
-    { name: 'Features', href: '#link' },
-    { name: 'Solution', href: '#link' },
-    { name: 'Pricing', href: '#link' },
-    { name: 'About', href: '#link' },
+    { name: 'Features', href: '/#features' },
+    { name: 'How it works', href: '/#how-it-works' },
+    { name: 'Solution', href: '/#solution' },
+    { name: 'Pricing', href: '/#pricing' },
+    { name: 'Contact', href: '/contact-us' },
 ]
 
 export const HeroHeader = () => {
     const [menuState, setMenuState] = React.useState(false)
     const [isScrolled, setIsScrolled] = React.useState(false)
-    const { theme, resolvedTheme } = useTheme()
-    const [mounted, setMounted] = useState(false)
-
-    useEffect(() => {
-        setMounted(true)
-    }, [])
 
     React.useEffect(() => {
         const handleScroll = () => {
@@ -31,10 +25,6 @@ export const HeroHeader = () => {
         window.addEventListener('scroll', handleScroll)
         return () => window.removeEventListener('scroll', handleScroll)
     }, [])
-
-    const isDark = mounted && (resolvedTheme === 'dark' || theme === 'dark')
-    const logoSrc = isDark ? '/seekter-black.png' : '/seekter-white.png'
-    const [logoError, setLogoError] = useState(false)
 
     return (
         <header>
@@ -48,29 +38,15 @@ export const HeroHeader = () => {
                                 href="/"
                                 aria-label="home"
                                 className="flex items-center space-x-1.5">
-                                {mounted && !logoError ? (
-                                    <img
-                                        src={logoSrc}
-                                        alt="Seekter Logo"
-                                        className="object-contain"
-                                        width={40}
-                                        height={40}
-                                        style={{ width: '40px', height: '40px', display: 'block' }}
-                                        loading="eager"
-                                        onError={() => {
-                                            console.error('Logo failed to load:', logoSrc);
-                                            setLogoError(true);
-                                        }}
-                                        onLoad={() => setLogoError(false)}
-                                    />
-                                ) : mounted && logoError ? (
-                                    <div className="w-10 h-10 bg-muted flex items-center justify-center text-xs text-muted-foreground">
-                                        S
-                                    </div>
-                                ) : (
-                                    <div className="w-10 h-10 bg-muted animate-pulse rounded" />
-                                )}
-                                <span className="text-xl font-semibold">Seekter</span>
+                                <img
+                                    src="/Seekter-logo.svg"
+                                    alt="Seekter Logo"
+                                    className="block size-[30px] object-contain"
+                                    width={30}
+                                    height={30}
+                                    loading="eager"
+                                />
+                                <span className="text-xl font-semibold text-foreground">Seekter</span>
                             </Link>
 
                             <div className="flex items-center gap-2 lg:hidden">
@@ -85,7 +61,7 @@ export const HeroHeader = () => {
                             </div>
                         </div>
 
-                        <div className="absolute inset-0 m-auto hidden size-fit lg:block invisible">
+                        <div className="absolute inset-0 m-auto hidden size-fit lg:block">
                             <ul className="flex gap-8 text-sm">
                                 {menuItems.map((item, index) => (
                                     <li key={index}>
@@ -100,7 +76,7 @@ export const HeroHeader = () => {
                         </div>
 
                         <div className="flex items-center gap-4">
-                            <div className="bg-background in-data-[state=active]:block lg:in-data-[state=active]:flex hidden absolute top-full left-0 right-0 mt-2 mx-2 w-[calc(100%-1rem)] flex-wrap items-center justify-end space-y-8 rounded-3xl border p-6 shadow-2xl shadow-zinc-300/20 md:flex-nowrap lg:relative lg:top-auto lg:left-auto lg:right-auto lg:mt-0 lg:mx-0 lg:w-fit lg:m-0 lg:flex lg:gap-6 lg:space-y-0 lg:border-transparent lg:bg-transparent lg:p-0 lg:shadow-none dark:shadow-none dark:lg:bg-transparent invisible z-10">
+                            <div className="bg-background in-data-[state=active]:block lg:in-data-[state=active]:flex hidden absolute top-full left-0 right-0 mt-2 mx-2 w-[calc(100%-1rem)] flex-wrap items-center justify-end space-y-8 rounded-3xl border p-6 shadow-2xl shadow-zinc-300/20 md:flex-nowrap lg:relative lg:top-auto lg:left-auto lg:right-auto lg:mt-0 lg:mx-0 lg:w-fit lg:m-0 lg:flex lg:gap-6 lg:space-y-0 lg:border-transparent lg:bg-transparent lg:p-0 lg:shadow-none dark:shadow-none dark:lg:bg-transparent z-10">
                                 <div className="lg:hidden">
                                     <ul className="space-y-6 text-base">
                                         {menuItems.map((item, index) => (
@@ -120,7 +96,7 @@ export const HeroHeader = () => {
                                         variant="outline"
                                         size="sm"
                                         className={cn(isScrolled && 'lg:hidden')}>
-                                        <Link href="#">
+                                        <Link href="/sign-in">
                                             <span>Login</span>
                                         </Link>
                                     </Button>
@@ -128,15 +104,15 @@ export const HeroHeader = () => {
                                         asChild
                                         size="sm"
                                         className={cn(isScrolled && 'lg:hidden')}>
-                                        <Link href="#">
+                                        <Link href="/sign-up">
                                             <span>Sign Up</span>
                                         </Link>
                                     </Button>
                                     <Button
                                         asChild
                                         size="sm"
-                                        className={cn(isScrolled ? 'lg:inline-flex' : 'hidden')}>
-                                        <Link href="#">
+                                        className={cn('hidden', isScrolled && 'lg:inline-flex')}>
+                                        <Link href="/sign-up">
                                             <span>Get Started</span>
                                         </Link>
                                     </Button>

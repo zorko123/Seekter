@@ -1,4 +1,4 @@
-export type LeadSource = 'website' | 'no-website';
+export type LeadSource = 'website' | 'client';
 
 export type Platform = 
   | 'Webflow' 
@@ -143,8 +143,8 @@ export interface WebsiteLead extends BaseLead {
   opportunityScore?: number;
 }
 
-export interface NoWebsiteLead extends BaseLead {
-  source: 'no-website';
+export interface ClientLead extends BaseLead {
+  source: 'client';
   address: string;
   reviewsCount?: number;
   rating?: number;
@@ -157,7 +157,7 @@ export interface NoWebsiteLead extends BaseLead {
   };
 }
 
-export type Lead = WebsiteLead | NoWebsiteLead;
+export type Lead = WebsiteLead | ClientLead;
 
 export interface SearchCriteria {
   niche?: string;

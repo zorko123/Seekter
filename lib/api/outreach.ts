@@ -49,3 +49,14 @@ export async function deleteOutreachEvent(id: string): Promise<void> {
   }
 }
 
+export async function bulkDeleteOutreachEvents(eventIds: string[]): Promise<void> {
+  const response = await fetch(`${API_BASE}/outreach/bulk-delete`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ eventIds }),
+  })
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}))
+    throw new Error(errorData.error || "Failed to delete outreach events")
+  }
+}

@@ -1,10 +1,11 @@
 "use client"
 
-import { useState } from "react"
-import { Sparkles, Copy, Trash2, Globe, Users } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { useState, useEffect } from "react"
+import { Sparkles, Globe, Users, CheckCircle2, Plus, SlidersHorizontal, ArrowUpDown } from "lucide-react"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
@@ -13,39 +14,95 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Label } from "@/components/ui/label"
-import { Separator } from "@/components/ui/separator"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import { Checkbox } from "@/components/ui/checkbox"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuCheckboxItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { ConfirmDialog } from "@/components/app/ConfirmDialog"
+import { Pagination } from "@/components/app/Pagination"
+import { AiInsightDetailDrawer } from "@/components/app/AiInsightDetailDrawer"
 import { deleteAiInsight } from "@/lib/api/ai-insights"
 import { useAiInsights } from "@/lib/swr/hooks"
 import { showToast } from "@/lib/utils/toast"
-import type { LeadSource } from "@/lib/seekter/types"
+import type { LeadSource, AiInsight } from "@/lib/seekter/types"
 
 export default function AiInsightsPage() {
   // Use SWR for insights - cached and deduplicated
   const { insights, isLoading, mutate: mutateInsights } = useAiInsights()
   
-  const [sourceFilter, setSourceFilter] = useState<LeadSource | "all">("all")
+  const [searchQuery, setSearchQuery] = useState("")
+  const [scoreSort, setScoreSort] = useState<"asc" | "desc" | null>(null)
+  const [selectedSources, setSelectedSources] = useState<Set<LeadSource>>(new Set(["website", "client"]))
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set())
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [insightToDelete, setInsightToDelete] = useState<string | null>(null)
+  const [selectedInsight, setSelectedInsight] = useState<AiInsight | null>(null)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1)
+  const [rowsPerPage, setRowsPerPage] = useState(10)
 
-  const [sortBy, setSortBy] = useState("score")
+  // Enhanced search that searches by insight name (leadName)
+  const matchesSearch = (insight: AiInsight, query: string): boolean => {
+    if (!query) return true
+    const lowerQuery = query.toLowerCase()
+    return (insight.leadName || "").toLowerCase().includes(lowerQuery)
+  }
 
-  const filteredInsights = (insights || []).filter(
-    (insight) => sourceFilter === "all" || insight.source === sourceFilter
-  )
-
-  const sortedInsights = [...filteredInsights].sort((a, b) => {
-    if (sortBy === "score") {
-      return b.opportunityScore - a.opportunityScore
+  const filteredInsights = (insights || []).filter((insight) => {
+    // Filter by selected sources
+    if (!selectedSources.has(insight.source)) {
+      return false
     }
-    return new Date(b.generatedAt).getTime() - new Date(a.generatedAt).getTime()
+    
+    // Filter by search query
+    if (searchQuery.trim() && !matchesSearch(insight, searchQuery.trim())) {
+      return false
+    }
+    
+    return true
   })
 
-  const handleCopySummary = (text: string) => {
-    navigator.clipboard.writeText(text)
-    showToast("Summary copied to clipboard", "success")
-  }
+  const sortedInsights = [...filteredInsights].sort((a, b) => {
+    // Score sorting
+    if (scoreSort) {
+      return scoreSort === "asc" 
+        ? a.opportunityScore - b.opportunityScore 
+        : b.opportunityScore - a.opportunityScore
+    }
+    // Default: sort by score descending
+    return b.opportunityScore - a.opportunityScore
+  })
+
+  // Pagination calculations
+  const totalInsights = sortedInsights.length
+  const totalPages = Math.ceil(totalInsights / rowsPerPage)
+  const startIndex = (currentPage - 1) * rowsPerPage
+  const endIndex = startIndex + rowsPerPage
+  const paginatedInsights = sortedInsights.slice(startIndex, endIndex)
+  
+  // Reset to page 1 when filters change or rows per page changes
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [searchQuery, selectedSources, scoreSort, rowsPerPage])
+
+  // Adjust current page if it's out of bounds
+  useEffect(() => {
+    if (currentPage > totalPages && totalPages > 0) {
+      setCurrentPage(totalPages)
+    }
+  }, [currentPage, totalPages])
 
   const confirmDeleteInsight = (insightId: string) => {
     setInsightToDelete(insightId)
@@ -60,6 +117,11 @@ export default function AiInsightsPage() {
       await deleteAiInsight(insightToDelete)
       // Refresh SWR cache
       mutateInsights()
+      // Close drawer if deleting the selected insight
+      if (selectedInsight?.id === insightToDelete) {
+        setDrawerOpen(false)
+        setSelectedInsight(null)
+      }
       showToast("Insight deleted", "success")
     } catch (error) {
       console.error("Failed to delete insight:", error)
@@ -75,6 +137,16 @@ export default function AiInsightsPage() {
     }
   }
 
+  const handleInsightClick = (insight: AiInsight) => {
+    setSelectedInsight(insight)
+    setDrawerOpen(true)
+  }
+
+  const handleDeleteFromDrawer = async (insightId: string) => {
+    setInsightToDelete(insightId)
+    setDeleteConfirmOpen(true)
+  }
+
   return (
     <div className="flex flex-1 flex-col gap-6 p-4 md:p-6">
       <div className="flex flex-col gap-2">
@@ -85,35 +157,109 @@ export default function AiInsightsPage() {
       </div>
 
       <Card>
-        <CardHeader>
-          <CardTitle>Filters</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label>Source</Label>
-              <Select value={sourceFilter} onValueChange={(v) => setSourceFilter(v as any)}>
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Sources</SelectItem>
-                  <SelectItem value="website">With Website</SelectItem>
-                  <SelectItem value="no-website">No Website</SelectItem>
-                </SelectContent>
-              </Select>
+        <CardContent className="py-6">
+          <div className="flex items-center gap-2">
+            {/* Search Insight Field - Left side, fixed smaller width */}
+            <div className="relative w-[300px]">
+              <Input
+                placeholder="Search insight..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full"
+              />
             </div>
-            <div className="space-y-2">
-              <Label>Sort By</Label>
-              <Select value={sortBy} onValueChange={setSortBy}>
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="score">Opportunity Score</SelectItem>
-                  <SelectItem value="date">Date Generated</SelectItem>
-                </SelectContent>
-              </Select>
+
+            {/* Score Filter - Expandable */}
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="sm" className="gap-1.5 border-dashed">
+                  <div className="flex items-center justify-center h-4 w-4 rounded-full border border-current">
+                    <Plus className="h-3 w-3" />
+                  </div>
+                  Score
+                  {scoreSort && (
+                    <Badge variant="secondary" className="ml-1 h-5 px-1.5 text-xs">
+                      {scoreSort === "asc" ? "↑" : "↓"}
+                    </Badge>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-56" align="start">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 px-2 py-1.5">
+                    <ArrowUpDown className="h-4 w-4 text-muted-foreground" />
+                    <span className="text-sm font-medium">Score</span>
+                  </div>
+                  <div className="space-y-1">
+                    <div
+                      className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-accent cursor-pointer"
+                      onClick={() => setScoreSort(scoreSort === "asc" ? null : "asc")}
+                    >
+                      <Checkbox
+                        checked={scoreSort === "asc"}
+                        onCheckedChange={(checked) => setScoreSort(checked ? "asc" : null)}
+                      />
+                      <span className="text-sm flex-1">Ascending</span>
+                    </div>
+                    <div
+                      className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-accent cursor-pointer"
+                      onClick={() => setScoreSort(scoreSort === "desc" ? null : "desc")}
+                    >
+                      <Checkbox
+                        checked={scoreSort === "desc"}
+                        onCheckedChange={(checked) => setScoreSort(checked ? "desc" : null)}
+                      />
+                      <span className="text-sm flex-1">Descending</span>
+                    </div>
+                  </div>
+                </div>
+              </PopoverContent>
+            </Popover>
+
+            {/* View Button - Source Filter - Far right with space */}
+            <div className="ml-auto">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm" className="gap-1.5">
+                    <SlidersHorizontal className="h-4 w-4" />
+                    View
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuLabel>Toggle sources</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuCheckboxItem
+                    checked={selectedSources.has("website")}
+                    onCheckedChange={(checked) => {
+                      const newSet = new Set(selectedSources)
+                      if (checked) {
+                        newSet.add("website")
+                      } else {
+                        newSet.delete("website")
+                      }
+                      setSelectedSources(newSet)
+                    }}
+                  >
+                    <Globe className="mr-2 h-4 w-4 inline" />
+                    Find Websites
+                  </DropdownMenuCheckboxItem>
+                  <DropdownMenuCheckboxItem
+                    checked={selectedSources.has("client")}
+                    onCheckedChange={(checked) => {
+                      const newSet = new Set(selectedSources)
+                      if (checked) {
+                        newSet.add("client")
+                      } else {
+                        newSet.delete("client")
+                      }
+                      setSelectedSources(newSet)
+                    }}
+                  >
+                    <Users className="mr-2 h-4 w-4 inline" />
+                    Find Clients
+                  </DropdownMenuCheckboxItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
         </CardContent>
@@ -130,16 +276,20 @@ export default function AiInsightsPage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-6 sm:grid-cols-1 lg:grid-cols-2">
-          {sortedInsights.map((insight) => (
-            <Card key={insight.id} className="flex flex-col">
-              <CardHeader>
-                <div className="flex items-start justify-between">
-                  <div className="flex-1">
-                    <CardTitle className="text-lg">
+        <div className="grid gap-4 sm:grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
+          {paginatedInsights.map((insight) => (
+            <Card 
+              key={insight.id} 
+              className="cursor-pointer hover:shadow-md transition-shadow"
+              onClick={() => handleInsightClick(insight)}
+            >
+              <CardHeader className="pb-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex-1 min-w-0">
+                    <CardTitle className="text-base line-clamp-2">
                       {insight.leadName || "Unknown Lead"}
                     </CardTitle>
-                    <div className="flex items-center gap-2 mt-1">
+                    <div className="flex items-center gap-2 mt-2 flex-wrap">
                       {insight.source === "website" ? (
                         <Badge variant="secondary" className="text-xs flex items-center gap-1">
                           <Globe className="h-3 w-3" />
@@ -161,71 +311,65 @@ export default function AiInsightsPage() {
                         ? "secondary"
                         : "outline"
                     }
+                    className="shrink-0"
                   >
-                    Score: {insight.opportunityScore}
+                    {insight.opportunityScore}
                   </Badge>
                 </div>
-                <CardDescription className="mt-2">{insight.summary}</CardDescription>
               </CardHeader>
-              <CardContent className="flex flex-1 flex-col gap-4">
-                <div>
-                  <h4 className="mb-2 text-sm font-semibold">What to Pitch</h4>
-                  <p className="text-sm text-muted-foreground">{insight.whatToPitch}</p>
-                </div>
-
-                <Separator />
-
-                <div>
-                  <h4 className="mb-2 text-sm font-semibold">Urgency Signals</h4>
-                  <div className="flex flex-wrap gap-2">
-                    {insight.urgencySignals.map((signal, idx) => (
-                      <Badge key={idx} variant="outline" className="text-xs">
-                        {signal}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-
-                <Separator />
-
-                <div className="flex-1">
-                  <h4 className="mb-2 text-sm font-semibold">Talking Points</h4>
-                  <ul className="space-y-2 text-sm text-muted-foreground">
-                    {insight.talkingPoints.map((point, idx) => (
-                      <li key={idx} className="flex items-start gap-2">
-                        <span className="mt-1 text-primary">•</span>
-                        <span>{point}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="flex gap-2 pt-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="flex-1"
-                    onClick={() => handleCopySummary(insight.summary)}
-                  >
-                    <Copy className="mr-2 h-4 w-4" />
-                    Copy Summary
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="flex-1"
-                    onClick={() => confirmDeleteInsight(insight.id)}
-                    disabled={deletingIds.has(insight.id)}
-                  >
-                    <Trash2 className="mr-2 h-4 w-4" />
-                    {deletingIds.has(insight.id) ? "Deleting..." : "Delete Insight"}
-                  </Button>
-                </div>
+              <CardContent className="pt-0">
+                <p className="text-sm text-muted-foreground line-clamp-2">
+                  {(() => {
+                    // Clean string for display in card
+                    const cleanString = (str: string): string => {
+                      if (!str) return ""
+                      let cleaned = String(str).trim()
+                      // Remove leading ": "
+                      while (cleaned.startsWith(": ")) cleaned = cleaned.slice(2).trim()
+                      // Remove leading quotes (even without trailing)
+                      while (cleaned.startsWith('"') || cleaned.startsWith("'")) {
+                        cleaned = cleaned.slice(1).trim()
+                      }
+                      // Remove trailing quotes (even without leading)
+                      while (cleaned.endsWith('"') || cleaned.endsWith("'")) {
+                        cleaned = cleaned.slice(0, -1).trim()
+                      }
+                      // Remove trailing comma
+                      while (cleaned.endsWith(",")) cleaned = cleaned.slice(0, -1).trim()
+                      return cleaned.trim()
+                    }
+                    return cleanString(insight.summary)
+                  })()}
+                </p>
               </CardContent>
             </Card>
           ))}
         </div>
       )}
+
+      {totalInsights > 10 && (
+        <div className="mt-4">
+          <Pagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalItems={totalInsights}
+            itemsPerPage={rowsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={(newRowsPerPage) => {
+              setRowsPerPage(newRowsPerPage)
+              setCurrentPage(1)
+            }}
+          />
+        </div>
+      )}
+
+      <AiInsightDetailDrawer
+        insight={selectedInsight}
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        onDelete={handleDeleteFromDrawer}
+        isDeleting={selectedInsight ? deletingIds.has(selectedInsight.id) : false}
+      />
 
       <ConfirmDialog
         open={deleteConfirmOpen}

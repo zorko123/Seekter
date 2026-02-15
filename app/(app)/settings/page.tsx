@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useRef, useMemo, useCallback, Suspense } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import {
@@ -14,12 +14,20 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Badge } from "@/components/ui/badge"
+import { Progress } from "@/components/ui/progress"
 import { SearchableSelect } from "@/components/app/SearchableSelect"
 import { updateSettings } from "@/lib/api/settings"
+import { getUserProfile, updateUserProfile, changeEmail } from "@/lib/api/user-profile"
+import { getSubscriptionStatus } from "@/lib/api/subscription"
+import { getAllowedAiModelsForPlan, getDefaultAiModelForPlan } from "@/lib/subscription/ai-model-limits"
 import { useSettings } from "@/lib/swr/hooks"
+import { useAuth } from "@/contexts/AuthContext"
 import { showToast } from "@/lib/utils/toast"
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip"
-import { Info } from "lucide-react"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
+import { Info, ExternalLink } from "lucide-react"
+import { useRouter, useSearchParams } from "next/navigation"
 import type { AIModel } from "@/lib/seekter/types"
 
 // Platform options for settings
@@ -121,28 +129,115 @@ function getModelLabel(value: string): string {
   return model?.label || value
 }
 
-export default function SettingsPage() {
+// Module-level cache: subscription loads once per full page load. Alt-tab / parent re-renders
+// can remount the card; we restore from cache instead of refetching.
+let subscriptionLoadedOnce = false
+let subscriptionDataCache: Awaited<ReturnType<typeof getSubscriptionStatus>> | null = null
+
+function SettingsContent() {
   // Use SWR for settings - cached and deduplicated
   const { settings, isLoading, mutate: mutateSettings } = useSettings()
+  const { user } = useAuth()
+  const searchParams = useSearchParams()
+  const router = useRouter()
   
   const initializedRef = useRef(false)
+  const profileInitializedRef = useRef(false)
+  const successHandledRef = useRef(false)
+  
+  // Force refresh subscription data when plan_changed query param is present
+  useEffect(() => {
+    const planChanged = searchParams.get("plan_changed")
+    if (planChanged === "true" && typeof window !== "undefined") {
+      // Clear all subscription caches
+      sessionStorage.removeItem("subscription_loaded")
+      sessionStorage.removeItem("subscription_data")
+      sessionStorage.setItem("subscription_should_reload", "true")
+      // Remove query param
+      window.history.replaceState({}, "", "/settings")
+    }
+  }, [searchParams])
+
+  // When landing with ?upgrade=success, clear subscription cache so first fetch is fresh (no reload)
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    if (searchParams.get("upgrade") !== "success") return
+    sessionStorage.removeItem("subscription_loaded")
+    sessionStorage.removeItem("subscription_data")
+    subscriptionDataCache = null
+    subscriptionLoadedOnce = false
+  }, [searchParams])
   
   const [defaultPlatform, setDefaultPlatform] = useState("all")
   const [focusArea, setFocusArea] = useState("all")
   const [defaultMaxResults, setDefaultMaxResults] = useState(20)
+  const [maxWebsiteResults, setMaxWebsiteResults] = useState<number | null>(null)
+  const [maxClientResults, setMaxClientResults] = useState<number | null>(null)
   const [aiTone, setAiTone] = useState("professional")
+  const [aiServiceExpertise, setAiServiceExpertise] = useState("")
   const [aiModel, setAiModel] = useState<AIModel>("auto")
   const [isSavingSearch, setIsSavingSearch] = useState(false)
   const [isSavingAI, setIsSavingAI] = useState(false)
+  
+  // Profile state
+  const [name, setName] = useState("")
+  const [email, setEmail] = useState("")
+  const [newEmail, setNewEmail] = useState("")
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [isSavingProfile, setIsSavingProfile] = useState(false)
+  const [isChangingEmail, setIsChangingEmail] = useState(false)
+  const [isLoadingProfile, setIsLoadingProfile] = useState(true)
+
+
+  // Load subscription limits and type - ONLY ONCE on mount
+  const [subscriptionType, setSubscriptionType] = useState<string | null>(null)
+  const limitsLoadedRef = useRef(false)
+  useEffect(() => {
+    if (limitsLoadedRef.current) return
+    limitsLoadedRef.current = true
+    
+    const loadLimits = async () => {
+      try {
+        const subscriptionData = await getSubscriptionStatus()
+        const websiteMax = subscriptionData.limits.websiteMaxLeadsPerScan
+        const clientMax = subscriptionData.limits.clientMaxLeadsPerScan
+        setMaxWebsiteResults(websiteMax === null || websiteMax === Infinity ? null : websiteMax)
+        setMaxClientResults(clientMax === null || clientMax === Infinity ? null : clientMax)
+        setSubscriptionType(subscriptionData.subscription.type)
+      } catch (error) {
+        console.error("Failed to load subscription limits:", error)
+      }
+    }
+    loadLimits()
+  }, [])
 
   // Initialize local state from SWR only once
   useEffect(() => {
     if (settings && !initializedRef.current) {
       initializedRef.current = true
-      setDefaultMaxResults(Math.min(20, settings.defaultMaxResults))
+      // Set default based on plan
+      if (isAdmin) {
+        // Admin: use saved value or default to 20
+        setDefaultMaxResults(settings.defaultMaxResults || 20)
+      } else if (subscriptionType === "starter") {
+        // Starter: use saved value or default to 10 (max 10)
+        const maxAllowed = 10
+        const savedValue = settings.defaultMaxResults || 10
+        setDefaultMaxResults(Math.min(maxAllowed, Math.max(1, savedValue)))
+      } else if (subscriptionType === "growth" || subscriptionType === "business") {
+        // Growth/Business: use saved value or default to 10 (1-15)
+        const maxAllowed = maxWebsiteResults || 15
+        const savedValue = settings.defaultMaxResults || 10
+        setDefaultMaxResults(Math.min(maxAllowed, Math.max(1, savedValue)))
+      } else {
+        // Trial or other: use saved value or maxAllowed
+        const maxAllowed = maxWebsiteResults || 20
+        setDefaultMaxResults(Math.min(maxAllowed, Math.max(1, settings.defaultMaxResults || maxAllowed)))
+      }
       setDefaultPlatform(settings.defaultPlatform || "all")
       setAiTone(settings.aiTone)
       setFocusArea(settings.aiFocusArea)
+      setAiServiceExpertise(settings.aiServiceExpertise || "")
       // Map old model names to new ones
       const modelMapping: Record<string, AIModel> = {
         "gpt-5.2-chat-latest": "gpt-5.2",
@@ -154,17 +249,142 @@ export default function SettingsPage() {
       }
       const savedModel = settings.aiModel as string
       const mappedModel = modelMapping[savedModel] || savedModel
-      // Validate the model exists in our options
+      const allowed = getAllowedAiModelsForPlan(subscriptionType, isAdmin)
       const validModel = aiModelOptions.find(m => m.value === mappedModel)
-      setAiModel(validModel ? mappedModel as AIModel : "auto")
+      const modelToSet =
+        validModel && allowed.includes(mappedModel as AIModel)
+          ? (mappedModel as AIModel)
+          : getDefaultAiModelForPlan(subscriptionType, isAdmin)
+      setAiModel(modelToSet)
     }
-  }, [settings])
+  }, [settings, maxWebsiteResults, subscriptionType, isAdmin])
+
+  // Clamp AI model to plan limits when plan or admin changes (e.g. after downgrade)
+  const allowedAiModels = getAllowedAiModelsForPlan(subscriptionType, isAdmin)
+  useEffect(() => {
+    const allowed = getAllowedAiModelsForPlan(subscriptionType, isAdmin)
+    if (allowed.length > 0 && !allowed.includes(aiModel)) {
+      setAiModel(getDefaultAiModelForPlan(subscriptionType, isAdmin))
+    }
+  }, [subscriptionType, isAdmin, aiModel])
+
+  // Load user profile
+  useEffect(() => {
+    const loadProfile = async () => {
+      if (!user || profileInitializedRef.current) return
+      
+      try {
+        setIsLoadingProfile(true)
+        const profile = await getUserProfile()
+        setName(profile.name || "")
+        setEmail(user.email || "")
+        setIsAdmin(profile.isAdmin)
+        profileInitializedRef.current = true
+      } catch (error: any) {
+        console.error("Failed to load profile:", error)
+        // If profile doesn't exist, create it
+        if (error?.message?.includes("not found") || error?.message?.includes("404")) {
+          try {
+            // Try to create profile if it doesn't exist
+            await updateUserProfile({ name: null })
+            setName("")
+          } catch (createError) {
+            console.error("Failed to create profile:", createError)
+          }
+        }
+        // Set email from auth user
+        if (user?.email) {
+          setEmail(user.email)
+        }
+      } finally {
+        setIsLoadingProfile(false)
+      }
+    }
+    
+    loadProfile()
+  }, [user])
+
+  // Update email when user changes
+  useEffect(() => {
+    if (user?.email) {
+      setEmail(user.email)
+    }
+  }, [user?.email])
+
+  // Handle Dodo Payments success callback and payment method update
+  useEffect(() => {
+    const success = searchParams.get("success")
+    const subscriptionId = searchParams.get("subscription_id")
+    const status = searchParams.get("status")
+    const onHold = searchParams.get("on_hold")
+
+    // Handle on_hold redirect
+    if (onHold === "true") {
+      showToast("Your subscription is on hold. Please update your payment method to reactivate.", "error")
+      // Remove query parameter from URL
+      if (typeof window !== "undefined") {
+        window.history.replaceState({}, "", "/settings")
+      }
+    }
+
+    // Handle payment success (subscription activation or payment method update)
+    if (success === "true" && subscriptionId && !successHandledRef.current) {
+      successHandledRef.current = true
+      
+      // Remove query parameters from URL immediately to prevent loop
+      if (typeof window !== "undefined") {
+        window.history.replaceState({}, "", "/settings")
+      }
+      
+      const handleSuccess = async () => {
+        try {
+          // The success callback endpoint already handled everything when Dodo Payments redirected
+          // We just need to refresh the subscription data, not call the API again
+          console.log("[SETTINGS] Payment success detected, refreshing subscription data")
+          
+          // Clear subscription cache to force reload
+          if (typeof window !== "undefined") {
+            sessionStorage.removeItem("subscription_loaded")
+            sessionStorage.removeItem("subscription_data")
+            sessionStorage.setItem("subscription_should_reload", "true")
+          }
+          
+          // Check if this was a payment method update (status might be active after update)
+          if (status === "active") {
+            showToast("Payment method updated successfully! Your subscription has been reactivated.", "success")
+          } else {
+            showToast("Subscription activated successfully!", "success")
+          }
+          
+          // The subscription card will automatically reload when it detects shouldReload flag
+          // No need to call the API again - it already processed the redirect
+        } catch (error: any) {
+          console.error("Error handling success callback:", error)
+          showToast("Failed to process subscription activation", "error")
+          successHandledRef.current = false // Allow retry on error
+        }
+      }
+
+      handleSuccess()
+    }
+  }, [searchParams])
 
   const handleSaveSearchPreferences = async () => {
     setIsSavingSearch(true)
     try {
+      // Enforce plan-based max results
+      let cappedMaxResults = defaultMaxResults
+      if (!isAdmin) {
+        if (subscriptionType === "starter") {
+          cappedMaxResults = Math.min(10, Math.max(1, defaultMaxResults)) // Starter: 1-10
+        } else if (maxWebsiteResults) {
+          // Growth/Business: cap at max (15)
+          cappedMaxResults = Math.min(maxWebsiteResults, Math.max(1, defaultMaxResults))
+        }
+      }
+      
       await updateSettings({
-        defaultMaxResults,
+        defaultMaxResults: cappedMaxResults,
         defaultPlatform: defaultPlatform !== "all" ? defaultPlatform : null,
       })
       // Update SWR cache
@@ -184,6 +404,7 @@ export default function SettingsPage() {
       await updateSettings({
         aiTone,
         aiFocusArea: focusArea,
+        aiServiceExpertise: aiServiceExpertise.trim() || null,
         aiModel,
       })
       // Update SWR cache
@@ -197,6 +418,634 @@ export default function SettingsPage() {
     }
   }
 
+  const handleSaveProfile = async () => {
+    setIsSavingProfile(true)
+    try {
+      await updateUserProfile({ name: name.trim() || null })
+      showToast("Profile updated successfully", "success")
+    } catch (error: any) {
+      console.error("Failed to save profile:", error)
+      showToast(error.message || "Failed to save profile. Please try again.", "error")
+    } finally {
+      setIsSavingProfile(false)
+    }
+  }
+
+  const handleChangeEmail = async () => {
+    if (!newEmail || newEmail === email) {
+      showToast("Please enter a different email address", "error")
+      return
+    }
+
+    setIsChangingEmail(true)
+    try {
+      const result = await changeEmail(newEmail)
+      showToast(result.message || "Confirmation email sent. Please check your new email.", "success")
+      setNewEmail("")
+    } catch (error: any) {
+      console.error("Failed to change email:", error)
+      showToast(error.message || "Failed to change email. Please try again.", "error")
+    } finally {
+      setIsChangingEmail(false)
+    }
+  }
+
+  // Subscription Card Component - loads ONCE per page load; on remount (e.g. alt-tab) restore from module cache
+  function SubscriptionCard() {
+    const router = useRouter()
+    const [subscriptionData, setSubscriptionData] = useState<any>(subscriptionDataCache)
+    const [isLoading, setIsLoading] = useState(!subscriptionDataCache)
+    const [manageDialogOpen, setManageDialogOpen] = useState(false)
+    const [cancelDialogOpen, setCancelDialogOpen] = useState(false)
+    const [isManaging, setIsManaging] = useState(false)
+    const [subscriptionDetails, setSubscriptionDetails] = useState<any>(null)
+    const [cancelImmediately, setCancelImmediately] = useState(false)
+
+    // Load subscription ONCE per full page load. If we already loaded (module-level), restore from cache and skip fetch.
+    useEffect(() => {
+      if (subscriptionLoadedOnce && subscriptionDataCache) {
+        setSubscriptionData(subscriptionDataCache)
+        setIsLoading(false)
+        return
+      }
+      if (subscriptionLoadedOnce) {
+        return
+      }
+      subscriptionLoadedOnce = true
+
+      const loadSubscription = async () => {
+        const shouldReload = typeof window !== "undefined" && 
+          sessionStorage.getItem("subscription_should_reload") === "true"
+        
+        const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null
+        const planChanged = urlParams?.get("plan_changed") === "true"
+        const success = urlParams?.get("success") === "true"
+        const upgradeSuccess = urlParams?.get("upgrade") === "success"
+        const forceReloadThisSession = shouldReload || planChanged || success || upgradeSuccess
+
+        if (shouldReload) {
+          sessionStorage.removeItem("subscription_should_reload")
+          sessionStorage.removeItem("subscription_data")
+          sessionStorage.removeItem("subscription_loaded")
+        }
+        if (forceReloadThisSession) {
+          subscriptionDataCache = null
+        }
+        subscriptionLoadedOnce = true
+
+        try {
+          if (!subscriptionDataCache) setIsLoading(true)
+          const data = await getSubscriptionStatus(true)
+          subscriptionDataCache = data
+          setSubscriptionData(data)
+          if (typeof window !== "undefined") {
+            sessionStorage.setItem("subscription_loaded", "true")
+            sessionStorage.setItem("subscription_data", JSON.stringify(data))
+          }
+        } catch (error: any) {
+          console.error("Failed to load subscription:", error)
+          showToast("Failed to load subscription information", "error")
+          subscriptionLoadedOnce = false
+        } finally {
+          setIsLoading(false)
+        }
+      }
+      
+      loadSubscription()
+    }, [])
+
+    // Refetch subscription when user returns to the tab so usage (e.g. after a scan) is up to date
+    useEffect(() => {
+      const refetch = async () => {
+        if (document.visibilityState !== "visible") return
+        try {
+          const data = await getSubscriptionStatus(true)
+          subscriptionDataCache = data
+          setSubscriptionData(data)
+          if (typeof window !== "undefined") {
+            sessionStorage.setItem("subscription_data", JSON.stringify(data))
+          }
+        } catch {
+          // ignore
+        }
+      }
+      document.addEventListener("visibilitychange", refetch)
+      window.addEventListener("focus", refetch)
+      return () => {
+        document.removeEventListener("visibilitychange", refetch)
+        window.removeEventListener("focus", refetch)
+      }
+    }, [])
+
+    // Debug: Log subscription data when it changes
+    useEffect(() => {
+      if (subscriptionData?.subscription?.pendingPlanChange) {
+        console.log("[FRONTEND] Subscription data with pendingPlanChange:", subscriptionData.subscription.pendingPlanChange)
+      }
+    }, [subscriptionData])
+
+
+    const handleUpgrade = () => {
+      router.push("/pricing")
+    }
+
+    const handleManageSubscription = async () => {
+      setIsManaging(true)
+      try {
+        const response = await fetch("/api/dodo-payments/manage")
+        if (response.ok) {
+          const data = await response.json()
+          
+          // If we got a portal URL, open it in a new tab
+          if (data.portalUrl) {
+            window.open(data.portalUrl, "_blank", "noopener,noreferrer")
+            showToast("Opening customer portal...", "info")
+          } else if (data.subscription) {
+            // Fallback: show dialog with subscription details
+            setSubscriptionDetails(data.subscription)
+            setManageDialogOpen(true)
+          }
+        } else {
+          const error = await response.json()
+          showToast(error.error || "Failed to load subscription details", "error")
+        }
+      } catch (error: any) {
+        console.error("Error loading subscription:", error)
+        showToast("Failed to load subscription details", "error")
+      } finally {
+        setIsManaging(false)
+      }
+    }
+
+    const handleCancelSubscription = async () => {
+      setIsManaging(true)
+      try {
+        const response = await fetch("/api/dodo-payments/manage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "cancel",
+            cancelImmediately,
+          }),
+        })
+
+        if (response.ok) {
+          const data = await response.json()
+          showToast(data.message || "Subscription cancelled successfully", "success")
+          setCancelDialogOpen(false)
+          setManageDialogOpen(false)
+          // Clear cache and reload subscription data
+          if (typeof window !== "undefined") {
+            sessionStorage.removeItem("subscription_loaded")
+            sessionStorage.removeItem("subscription_data")
+            sessionStorage.setItem("subscription_should_reload", "true")
+          }
+          const shouldReload = true
+          const refreshedData = await getSubscriptionStatus(shouldReload)
+          subscriptionDataCache = refreshedData
+          setSubscriptionData(refreshedData)
+          if (typeof window !== "undefined") {
+            sessionStorage.setItem("subscription_data", JSON.stringify(refreshedData))
+          }
+        } else {
+          const error = await response.json()
+          showToast(error.error || "Failed to cancel subscription", "error")
+        }
+      } catch (error: any) {
+        console.error("Error cancelling subscription:", error)
+        showToast("Failed to cancel subscription", "error")
+      } finally {
+        setIsManaging(false)
+      }
+    }
+
+
+    if (isLoading) {
+      return (
+        <Card>
+          <CardHeader>
+            <CardTitle>Subscription & Limits</CardTitle>
+            <CardDescription>Your current plan and usage</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="text-sm text-muted-foreground">Loading...</div>
+          </CardContent>
+        </Card>
+      )
+    }
+
+    if (!subscriptionData) {
+      return (
+        <Card>
+          <CardHeader>
+            <CardTitle>Subscription & Limits</CardTitle>
+            <CardDescription>Your current plan and usage</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="text-sm text-muted-foreground">Failed to load subscription data</div>
+          </CardContent>
+        </Card>
+      )
+    }
+
+    const { subscription, limits, usage } = subscriptionData
+    const isUnlimited = (limit: number | "unlimited" | typeof Infinity | null | undefined) => 
+      limit === null || limit === undefined || limit === "unlimited" || limit === Infinity
+
+    const getUsagePercentage = (used: number, limit: number | "unlimited" | typeof Infinity | null | undefined) => {
+      if (isUnlimited(limit)) return 0
+      if (limit === null || limit === undefined || typeof limit !== "number") return 0
+      return Math.min(100, (used / limit) * 100)
+    }
+
+    const formatLimit = (limit: number | "unlimited" | typeof Infinity | null | undefined) => {
+      if (limit === null || limit === undefined) return "Unlimited"
+      if (isUnlimited(limit)) return "Unlimited"
+      return limit.toString()
+    }
+
+    const getPlanBadgeColor = (type: string) => {
+      switch (type) {
+        case "trial": return "bg-yellow-500"
+        case "starter": return "bg-blue-500"
+        case "growth": return "bg-green-500"
+        case "business": return "bg-purple-500"
+        default: return "bg-gray-500"
+      }
+    }
+
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Subscription & Limits</CardTitle>
+          <CardDescription>Your current plan and usage</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="font-medium">
+                {subscription.planName ?? subscription.type ?? "—"}
+              </p>
+              {subscription.planName === "Starter (Trial)" && subscription.trialEndDate ? (
+                <p className="text-sm text-muted-foreground">
+                  Trial ends {new Date(subscription.trialEndDate).toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "numeric" })}
+                </p>
+              ) : (
+                <>
+                  {subscription.billingInterval && (
+                    <p className="text-sm text-muted-foreground">Billed {subscription.billingInterval}</p>
+                  )}
+                  {subscription.nextBillingDate && (
+                    <p className="text-sm text-muted-foreground">
+                      {(() => {
+                        const nextBilling = new Date(subscription.nextBillingDate)
+                        const now = new Date()
+                        const daysUntil = Math.ceil((nextBilling.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+                        if (daysUntil > 0) {
+                          return `Renews in ${daysUntil} ${daysUntil === 1 ? "day" : "days"} (${nextBilling.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })})`
+                        }
+                        return `Renews on ${nextBilling.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}`
+                      })()}
+                    </p>
+                  )}
+                </>
+              )}
+              {subscription.pendingPlanChange && (
+                <div className={`mt-2 p-2 rounded-md border ${
+                  subscription.pendingPlanChange.isUpgrade 
+                    ? "bg-green-500/10 border-green-500/20" 
+                    : subscription.pendingPlanChange.isDowngrade
+                    ? "bg-orange-500/10 border-orange-500/20"
+                    : "bg-blue-500/10 border-blue-500/20"
+                }`}>
+                  <p className={`text-xs ${
+                    subscription.pendingPlanChange.isUpgrade 
+                      ? "text-green-400" 
+                      : subscription.pendingPlanChange.isDowngrade
+                      ? "text-orange-400"
+                      : "text-blue-400"
+                  }`}>
+                    {subscription.pendingPlanChange.isUpgrade ? (
+                      <>
+                        <span className="font-semibold">Upgraded to {subscription.pendingPlanChange.newPlanName}</span>
+                        {" "}• Active immediately
+                      </>
+                    ) : subscription.pendingPlanChange.isDowngrade ? (
+                      <>
+                        Will downgrade to <span className="font-semibold">{subscription.pendingPlanChange.newPlanName}</span> on{" "}
+                        <span className="font-semibold">
+                          {new Date(subscription.pendingPlanChange.effectiveDate).toLocaleDateString("en-GB", {
+                            day: "numeric",
+                            month: "long",
+                            year: "numeric",
+                          })}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        Plan change to <span className="font-semibold">{subscription.pendingPlanChange.newPlanName}</span> will take effect on{" "}
+                        <span className="font-semibold">
+                          {new Date(subscription.pendingPlanChange.effectiveDate).toLocaleDateString("en-GB", {
+                            day: "numeric",
+                            month: "long",
+                            year: "numeric",
+                          })}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {subscription.isAdmin ? (
+                <Badge className="bg-purple-600">
+                  Admin
+                </Badge>
+              ) : subscription.status === "expired" || subscription.status === "cancelled" ? (
+                <Badge className="bg-red-500">
+                  Expired
+                </Badge>
+              ) : subscription.status === "on_hold" ? (
+                <Badge className="bg-orange-500">
+                  On Hold
+                </Badge>
+              ) : subscription.planName === "Starter (Trial)" ? (
+                <Badge className="bg-blue-500">
+                  starter-trial
+                </Badge>
+              ) : subscription.type ? (
+                <Badge className={getPlanBadgeColor(subscription.type)}>
+                  {subscription.type.charAt(0).toUpperCase() + subscription.type.slice(1)}
+                </Badge>
+              ) : (
+                <Badge className="bg-gray-500">
+                  No Plan
+                </Badge>
+              )}
+            </div>
+          </div>
+          <Separator />
+
+          {subscription.status === "on_hold" && (
+            <>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-medium text-orange-500">Subscription On Hold</p>
+                    <p className="text-xs text-muted-foreground">
+                      Your subscription is on hold. Please update your payment method to reactivate.
+                    </p>
+                  </div>
+                  <Badge className="bg-orange-500">
+                    On Hold
+                  </Badge>
+                </div>
+                <Button
+                  variant="default"
+                  className="w-full"
+                  onClick={handleManageSubscription}
+                  disabled={isManaging}
+                >
+                  <ExternalLink className="mr-2 h-4 w-4" />
+                  {isManaging ? "Loading..." : "Update Payment Method"}
+                </Button>
+              </div>
+              <Separator />
+            </>
+          )}
+
+          <div className="space-y-4">
+            {/* Website Scans */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-sm">
+                <span>Website Scans</span>
+                <span className="font-medium">
+                  {usage.websiteScans} / {formatLimit(limits.websiteScansPerMonth)}
+                </span>
+              </div>
+              {!isUnlimited(limits.websiteScansPerMonth) && (
+                <Progress value={getUsagePercentage(usage.websiteScans, limits.websiteScansPerMonth)} />
+              )}
+            </div>
+
+            {/* Website Leads */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-sm">
+                <span>Website Leads</span>
+                <span className="font-medium">
+                  {usage.websiteLeads} / {formatLimit(limits.websiteMaxLeadsPerMonth)}
+                </span>
+              </div>
+              {!isUnlimited(limits.websiteMaxLeadsPerMonth) && (
+                <Progress value={getUsagePercentage(usage.websiteLeads, limits.websiteMaxLeadsPerMonth)} />
+              )}
+            </div>
+
+            {/* Client Scans */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-sm">
+                <span>Client Scans</span>
+                <span className="font-medium">
+                  {usage.clientScans} / {formatLimit(limits.clientScansPerMonth)}
+                </span>
+              </div>
+              {!isUnlimited(limits.clientScansPerMonth) && (
+                <Progress value={getUsagePercentage(usage.clientScans, limits.clientScansPerMonth)} />
+              )}
+            </div>
+
+            {/* Client Leads */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-sm">
+                <span>Client Leads</span>
+                <span className="font-medium">
+                  {usage.clientLeads} / {formatLimit(limits.clientMaxLeadsPerMonth)}
+                </span>
+              </div>
+              {!isUnlimited(limits.clientMaxLeadsPerMonth) && (
+                <Progress value={getUsagePercentage(usage.clientLeads, limits.clientMaxLeadsPerMonth)} />
+              )}
+            </div>
+
+            {/* AI Insights */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-sm">
+                <span>AI Insights</span>
+                <span className="font-medium">
+                  {usage.aiInsights} / {formatLimit(limits.aiInsightsPerMonth)}
+                </span>
+              </div>
+              {!isUnlimited(limits.aiInsightsPerMonth) && (
+                <Progress value={getUsagePercentage(usage.aiInsights, limits.aiInsightsPerMonth)} />
+              )}
+            </div>
+          </div>
+
+          <Separator />
+
+          <div className="flex flex-col gap-2">
+            {subscription.status === "active" && (
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={handleManageSubscription}
+                disabled={isManaging}
+              >
+                <ExternalLink className="mr-2 h-4 w-4" />
+                {isManaging ? "Loading..." : "Manage Subscription"}
+              </Button>
+            )}
+            <Button
+              variant="default"
+              className="w-full"
+              onClick={handleUpgrade}
+            >
+              {subscription.status !== "active" ? "Upgrade Plan" : subscription.planName === "Starter (Trial)" ? "Upgrade Plan" : "Change Plan"}
+            </Button>
+          </div>
+
+          {usage.resetDate && subscription.planName !== "Starter (Trial)" && (
+            <p className="text-xs text-center text-muted-foreground">
+              Usage resets on {new Date(usage.resetDate).toLocaleDateString("en-GB", { day: "numeric", month: "numeric", year: "numeric" })}
+            </p>
+          )}
+        </CardContent>
+
+        {/* Manage Subscription Dialog */}
+        <Dialog open={manageDialogOpen} onOpenChange={setManageDialogOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Manage Subscription</DialogTitle>
+              <DialogDescription>
+                View and manage your subscription details
+              </DialogDescription>
+            </DialogHeader>
+            {isManaging && !subscriptionDetails ? (
+              <div className="py-4 text-center text-sm text-muted-foreground">
+                Loading subscription details...
+              </div>
+            ) : subscriptionDetails ? (
+              <div className="space-y-4 py-4">
+                <div className="space-y-2">
+                  <div className="flex justify-between text-sm">
+                    <span className="text-muted-foreground">Status:</span>
+                    <Badge
+                      className={
+                        subscriptionDetails.status === "active"
+                          ? "bg-green-500"
+                          : subscriptionDetails.status === "cancelled"
+                          ? "bg-red-500"
+                          : "bg-gray-500"
+                      }
+                    >
+                      {subscriptionDetails.status}
+                    </Badge>
+                  </div>
+                  {subscriptionDetails.next_billing_date && (
+                    <div className="flex justify-between text-sm">
+                      <span className="text-muted-foreground">Next Billing Date:</span>
+                      <span>
+                        {new Date(subscriptionDetails.next_billing_date).toLocaleDateString()}
+                      </span>
+                    </div>
+                  )}
+                  {subscriptionDetails.cancel_at_next_billing_date && (
+                    <div className="flex justify-between text-sm">
+                      <span className="text-muted-foreground">Cancellation:</span>
+                      <span className="text-orange-500">Will cancel at period end</span>
+                    </div>
+                  )}
+                  {subscriptionDetails.cancelled_at && (
+                    <div className="flex justify-between text-sm">
+                      <span className="text-muted-foreground">Cancelled At:</span>
+                      <span>{new Date(subscriptionDetails.cancelled_at).toLocaleDateString()}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="py-4 text-center text-sm text-muted-foreground">
+                No subscription details available
+              </div>
+            )}
+            <DialogFooter>
+              {subscriptionDetails?.status === "active" && !subscriptionDetails?.cancel_at_next_billing_date && (
+                <Button
+                  variant="destructive"
+                  onClick={() => {
+                    setManageDialogOpen(false)
+                    setCancelDialogOpen(true)
+                  }}
+                >
+                  Cancel Subscription
+                </Button>
+              )}
+              <Button variant="outline" onClick={() => setManageDialogOpen(false)}>
+                Close
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <AlertDialog open={cancelDialogOpen} onOpenChange={setCancelDialogOpen}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Cancel Subscription</AlertDialogTitle>
+              <AlertDialogDescription>
+                How would you like to cancel your subscription?
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <div className="space-y-4 py-4">
+              <div className="space-y-2">
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="cancelType"
+                    checked={!cancelImmediately}
+                    onChange={() => setCancelImmediately(false)}
+                    className="h-4 w-4"
+                  />
+                  <div>
+                    <div className="font-medium">Cancel at end of billing period</div>
+                    <div className="text-sm text-muted-foreground">
+                      Your subscription will remain active until {subscriptionDetails?.next_billing_date ? new Date(subscriptionDetails.next_billing_date).toLocaleDateString() : "the end of the current period"}. You'll continue to have access until then.
+                    </div>
+                  </div>
+                </label>
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="cancelType"
+                    checked={cancelImmediately}
+                    onChange={() => setCancelImmediately(true)}
+                    className="h-4 w-4"
+                  />
+                  <div>
+                    <div className="font-medium">Cancel immediately</div>
+                    <div className="text-sm text-muted-foreground">
+                      Your subscription will be cancelled immediately and access will be revoked.
+                    </div>
+                  </div>
+                </label>
+              </div>
+            </div>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep Subscription</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={handleCancelSubscription}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                disabled={isManaging}
+              >
+                {isManaging ? "Cancelling..." : "Confirm Cancellation"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </Card>
+    )
+  }
+
   return (
     <div className="flex flex-1 flex-col gap-6 p-4 md:p-6">
       <div className="flex flex-col gap-2">
@@ -207,55 +1056,78 @@ export default function SettingsPage() {
       <div className="grid gap-6 md:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>Account Details</CardTitle>
-            <CardDescription>Your account information</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
-              <Input id="email" type="email" placeholder="your@email.com" defaultValue="" className="w-full" />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="name">Name</Label>
-              <Input id="name" placeholder="Your name" defaultValue="" className="w-full" />
-            </div>
-            <Button className="w-full">Save Changes</Button>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Subscription & Limits</CardTitle>
-            <CardDescription>Your current plan and usage</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <p className="font-medium">Current Plan</p>
-                <p className="text-sm text-muted-foreground">Free Tier</p>
+                <CardTitle>Account Details</CardTitle>
+                <CardDescription>Your account information</CardDescription>
               </div>
-              <Badge>Free</Badge>
+              {isAdmin && (
+                <Badge variant="default" className="bg-purple-600">Admin</Badge>
+              )}
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="name">Name</Label>
+              <Input 
+                id="name" 
+                placeholder="Your name" 
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={isLoadingProfile || isSavingProfile}
+                className="w-full" 
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="email">Current Email</Label>
+              <Input 
+                id="email" 
+                type="email" 
+                value={email}
+                disabled
+                className="w-full bg-muted" 
+              />
+              <p className="text-xs text-muted-foreground">
+                Email cannot be changed directly. Use the form below to request an email change.
+              </p>
             </div>
             <Separator />
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-sm">Searches per month</span>
-                <span className="text-sm font-medium">10 / 10</span>
+            <div className="space-y-2">
+              <Label htmlFor="new-email">Change Email</Label>
+              <div className="flex gap-2">
+                <Input 
+                  id="new-email" 
+                  type="email" 
+                  placeholder="new@email.com"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  disabled={isChangingEmail}
+                  className="flex-1" 
+                />
+                <Button 
+                  onClick={handleChangeEmail}
+                  disabled={isChangingEmail || !newEmail || newEmail === email}
+                  variant="outline"
+                  className="h-9"
+                >
+                  {isChangingEmail ? "Sending..." : "Change"}
+                </Button>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm">Saved leads</span>
-                <span className="text-sm font-medium">Unlimited</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm">AI Insights</span>
-                <span className="text-sm font-medium">50 / 50</span>
-              </div>
+              <p className="text-xs text-muted-foreground">
+                A confirmation email will be sent to your new email address.
+              </p>
             </div>
-            <Button variant="outline" className="w-full">
-              Upgrade Plan
+            <Button 
+              className="w-full" 
+              onClick={handleSaveProfile}
+              disabled={isSavingProfile || isLoadingProfile}
+            >
+              {isSavingProfile ? "Saving..." : "Save Changes"}
             </Button>
           </CardContent>
         </Card>
+
+        <SubscriptionCard />
 
         <Card>
           <CardHeader>
@@ -269,13 +1141,24 @@ export default function SettingsPage() {
                 id="default-results"
                 type="number"
                 min="1"
-                max="20"
+                max={isAdmin ? undefined : (maxWebsiteResults || 20)}
                 value={defaultMaxResults}
                 onChange={(e) => {
                   const value = Number(e.target.value)
-                  setDefaultMaxResults(Math.min(20, Math.max(1, value)))
+                  if (isAdmin) {
+                    // Admin: no limit
+                    setDefaultMaxResults(Math.max(1, value))
+                  } else if (subscriptionType === "starter") {
+                    // Starter: max 10
+                    setDefaultMaxResults(Math.min(10, Math.max(1, value)))
+                  } else {
+                    // Growth/Business: 1-15
+                    const maxAllowed = maxWebsiteResults || 15
+                    setDefaultMaxResults(Math.min(maxAllowed, Math.max(1, value)))
+                  }
                 }}
                 className="w-full"
+                disabled={!isAdmin && !maxWebsiteResults}
               />
             </div>
             <div className="space-y-2">
@@ -334,21 +1217,51 @@ export default function SettingsPage() {
                 className="w-full"
               />
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="ai-expertise">
+                Service Expertise
+                <TooltipProvider delayDuration={0}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="inline-flex ml-1">
+                        <Info className="h-3.5 w-3.5 text-primary cursor-help" />
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent side="right" className="max-w-xs">
+                      <p>Enter any platform, tool, or service you specialize in (e.g., "Webflow", "Framer", "Shopify", "n8n", "design", "automation"). You can enter anything - the AI will tailor insights to focus on what you can offer in that area. Leave empty for general web services insights.</p>
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              </Label>
+              <Input
+                id="ai-expertise"
+                placeholder="e.g., Webflow developer, Web designer, Automation specialist..."
+                value={aiServiceExpertise}
+                onChange={(e) => setAiServiceExpertise(e.target.value)}
+                className="w-full"
+              />
+              <p className="text-xs text-muted-foreground">
+                Enter any expertise - platform, tool, or service. Leave empty for general web services insights.
+              </p>
+            </div>
             <Separator />
             <div className="space-y-2">
               <Label htmlFor="ai-model">AI Model</Label>
+              <p className="text-xs text-muted-foreground">
+                Available models depend on your plan. Upgrade for more options.
+              </p>
               <TooltipProvider delayDuration={0}>
                 <Select
-                  value={aiModel}
+                  value={allowedAiModels.includes(aiModel) ? aiModel : allowedAiModels[0]}
                   onValueChange={(value) => setAiModel(value as AIModel)}
                 >
                   <SelectTrigger id="ai-model" className="w-full">
                     <SelectValue placeholder="Select a model">
-                      {getModelLabel(aiModel)}
+                      {getModelLabel(allowedAiModels.includes(aiModel) ? aiModel : allowedAiModels[0])}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    {aiModelOptions.map((model) => (
+                    {aiModelOptions.filter((model) => allowedAiModels.includes(model.value)).map((model) => (
                       <SelectItem key={model.value} value={model.value}>
                         <div className="flex items-center gap-2">
                           <span>{model.label}</span>
@@ -361,7 +1274,7 @@ export default function SettingsPage() {
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <span className="inline-flex">
-                                  <Info className="h-3.5 w-3.5 text-muted-foreground cursor-help" />
+                                  <Info className="h-3.5 w-3.5 text-primary cursor-help" />
                                 </span>
                               </TooltipTrigger>
                               <TooltipContent side="right" className="max-w-xs">
@@ -419,5 +1332,13 @@ export default function SettingsPage() {
         </Card>
       </div>
     </div>
+  )
+}
+
+export default function SettingsPage() {
+  return (
+    <Suspense fallback={<div className="p-8 animate-pulse bg-muted/30 rounded-lg min-h-[400px]" />}>
+      <SettingsContent />
+    </Suspense>
   )
 }

@@ -15,7 +15,7 @@ interface AppShellProps {
 
 export function AppShell({ children, header }: AppShellProps) {
   return (
-    <SidebarProvider>
+    <SidebarProvider defaultOpen={true}>
       <AppSidebar />
       <SidebarInset className="flex h-screen flex-col overflow-hidden">
         {header && (

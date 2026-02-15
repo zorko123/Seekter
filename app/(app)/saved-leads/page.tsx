@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { Bookmark, Filter, Globe, Users, Tag, Edit, Trash2, CheckSquare, Square, Sparkles, ExternalLink } from "lucide-react"
+import { Bookmark, Filter, Globe, Users, Tag, Edit, Trash2, CheckSquare, Square, Sparkles, ExternalLink, Plus, ChevronDown, ArrowUpDown, Eye, Search, SlidersHorizontal, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -28,7 +28,16 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  DropdownMenuCheckboxItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -39,10 +48,14 @@ import {
 } from "@/components/ui/dialog"
 import { LeadDetailDrawer } from "@/components/app/LeadDetailDrawer"
 import { ConfirmDialog } from "@/components/app/ConfirmDialog"
+import { Pagination } from "@/components/app/Pagination"
 import { updateLead, deleteLead, bulkUpdateLeads, bulkDeleteLeads } from "@/lib/api/leads"
 import { generateAiInsight, bulkGenerateAiInsights } from "@/lib/api/ai-insights"
 import { useLeads } from "@/lib/swr/hooks"
 import { showToast } from "@/lib/utils/toast"
+import { toast } from "sonner"
+import Link from "next/link"
+import { createNotification } from "@/lib/api/notifications"
 import type { Lead, LeadStatus, LeadSource } from "@/lib/seekter/types"
 
 /**
@@ -73,16 +86,27 @@ function truncateUrl(url: string, maxLength: number = 50): string {
 
 export default function SavedLeadsPage() {
   const [sourceFilter, setSourceFilter] = useState<LeadSource | "all">("all")
-  const [statusFilter, setStatusFilter] = useState<LeadStatus | "all">("all")
+  const [selectedStatuses, setSelectedStatuses] = useState<Set<LeadStatus>>(new Set(["new", "contacted", "replied", "closed", "lost"]))
+  const [scoreSort, setScoreSort] = useState<"asc" | "desc" | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
-  const [tagSearchQuery, setTagSearchQuery] = useState("")
+  
+  // Column visibility state - all visible by default
+  const [visibleColumns, setVisibleColumns] = useState({
+    business: true,
+    source: true,
+    contact: true,
+    location: true,
+    status: true,
+    score: true,
+    aiStatus: true,
+    tags: true,
+    notes: true,
+  })
   
   // Use SWR for leads - cached and deduplicated
+  // Don't pass searchQuery here - we'll filter client-side for enhanced search
   const { leads, isLoading, mutate: mutateLeads } = useLeads({
     source: sourceFilter !== "all" ? sourceFilter : undefined,
-    status: statusFilter !== "all" ? statusFilter : undefined,
-    searchQuery: searchQuery || undefined,
-    tag: tagSearchQuery || undefined,
   })
   
   const [selectedLeads, setSelectedLeads] = useState<Set<string>>(new Set())
@@ -99,36 +123,76 @@ export default function SavedLeadsPage() {
   const [leadToDelete, setLeadToDelete] = useState<string | null>(null)
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
+  
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1)
+  const [rowsPerPage, setRowsPerPage] = useState(10)
+
+  // Enhanced search that searches across all fields
+  const matchesSearch = (lead: Lead, query: string): boolean => {
+    if (!query) return true
+    const lowerQuery = query.toLowerCase()
+    
+    const url = "websiteUrl" in lead ? lead.websiteUrl : lead.website
+    return Boolean(
+      lead.businessName.toLowerCase().includes(lowerQuery) ||
+      lead.category.toLowerCase().includes(lowerQuery) ||
+      (url && url.toLowerCase().includes(lowerQuery)) ||
+      (lead.phone && lead.phone.toLowerCase().includes(lowerQuery)) ||
+      (lead.email && lead.email.toLowerCase().includes(lowerQuery)) ||
+      lead.location.toLowerCase().includes(lowerQuery) ||
+      (lead.tags && lead.tags.some(tag => tag.toLowerCase().includes(lowerQuery))) ||
+      (lead.notes && lead.notes.toLowerCase().includes(lowerQuery))
+    )
+  }
 
   const filteredLeads = (leads || []).filter((lead) => {
-    // Source filter: check for website presence, not just source type
-    if (sourceFilter !== "all") {
-      if (sourceFilter === "website") {
-        // "With Website" - show leads that have a website (either from Find Websites or Find Clients with website)
-        const hasWebsite = lead.source === "website" || 
-          (lead.source === "no-website" && "website" in lead && lead.website)
-        if (!hasWebsite) return false
-      } else if (sourceFilter === "no-website") {
-        // "No Website" - show leads that don't have a website
-        const hasWebsite = lead.source === "website" || 
-          (lead.source === "no-website" && "website" in lead && lead.website)
-        if (hasWebsite) return false
-      }
+    // Source filter
+    if (sourceFilter !== "all" && lead.source !== sourceFilter) {
+      return false
     }
-    if (statusFilter !== "all" && lead.status !== statusFilter) return false
-    if (
-      searchQuery &&
-      !lead.businessName.toLowerCase().includes(searchQuery.toLowerCase()) &&
-      !lead.category.toLowerCase().includes(searchQuery.toLowerCase())
-    )
+    
+    // Status filter - check if lead status is in selected statuses
+    // If lead has no status (null/undefined), treat it as "new"
+    const leadStatus = lead.status || "new"
+    if (!selectedStatuses.has(leadStatus)) {
       return false
-    if (
-      tagSearchQuery &&
-      !lead.tags?.some((tag) => tag.toLowerCase().includes(tagSearchQuery.toLowerCase()))
-    )
+    }
+    
+    // Enhanced search - do client-side filtering
+    if (searchQuery.trim() && !matchesSearch(lead, searchQuery.trim())) {
       return false
+    }
+    
     return true
+  }).sort((a, b) => {
+    // Score sorting
+    if (scoreSort) {
+      const scoreA = a.confidenceScore || a.opportunityScore || 0
+      const scoreB = b.confidenceScore || b.opportunityScore || 0
+      return scoreSort === "asc" ? scoreA - scoreB : scoreB - scoreA
+    }
+    return 0
   })
+
+  // Pagination calculations
+  const totalLeads = filteredLeads.length
+  const totalPages = Math.ceil(totalLeads / rowsPerPage)
+  const startIndex = (currentPage - 1) * rowsPerPage
+  const endIndex = startIndex + rowsPerPage
+  const paginatedLeads = filteredLeads.slice(startIndex, endIndex)
+  
+  // Reset to page 1 when filters change or rows per page changes
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [sourceFilter, selectedStatuses, searchQuery, scoreSort, rowsPerPage])
+
+  // Adjust current page if it's out of bounds
+  useEffect(() => {
+    if (currentPage > totalPages && totalPages > 0) {
+      setCurrentPage(totalPages)
+    }
+  }, [currentPage, totalPages])
 
 
   const statusColors: Record<LeadStatus, string> = {
@@ -178,13 +242,43 @@ export default function SavedLeadsPage() {
 
   const handleGenerateInsight = async (leadId: string) => {
     setGeneratingInsightFor(leadId)
+    
+    // Show loading notification
+    const loadingToast = toast.loading("Please wait, generating AI insight...", {
+      duration: Infinity,
+    })
+    
     try {
       await generateAiInsight(leadId)
+      
+      // Dismiss loading toast
+      toast.dismiss(loadingToast)
+      
+      // Create notification
+      try {
+        await createNotification({
+          type: "ai_insight",
+          title: "AI insight generated",
+          description: "Your AI insight has been generated successfully. View it on the AI Insights page.",
+        })
+      } catch (error) {
+        console.error("Failed to create notification:", error)
+      }
+      
       showToast("AI insight generated successfully", "success")
     } catch (error: any) {
+      toast.dismiss(loadingToast)
       console.error("Failed to generate insight:", error)
       if (error.code === "INSIGHT_EXISTS") {
         showToast("An insight already exists for this lead", "info")
+      } else if (error?.upgradeRequired) {
+        toast.error(
+          <div className="flex flex-col gap-2">
+            <p>{error.message || "You've used all your AI insights for this month. Upgrade your plan for more usage."}</p>
+            <Link href="/pricing" className="text-sm underline font-medium hover:text-primary">Upgrade plan →</Link>
+          </div>,
+          { duration: 8000 }
+        )
       } else {
         showToast(error.message || "Failed to generate insight. Please try again.", "error")
       }
@@ -194,13 +288,46 @@ export default function SavedLeadsPage() {
   }
 
   const handleBulkGenerateInsights = async (leadIds: string[]) => {
+    // Show loading notification
+    const loadingToast = toast.loading("Please wait, generating AI insights...", {
+      duration: Infinity,
+    })
+    
     try {
       const { count } = await bulkGenerateAiInsights(leadIds)
+      
+      // Dismiss loading toast
+      toast.dismiss(loadingToast)
+      
+      // Create notification
+      if (count > 0) {
+        try {
+          await createNotification({
+            type: "ai_insight",
+            title: `${count} AI insight${count === 1 ? "" : "s"} generated`,
+            description: `Successfully generated ${count} AI insight${count === 1 ? "" : "s"} for your selected leads. View them on the AI Insights page.`,
+          })
+        } catch (error) {
+          console.error("Failed to create notification:", error)
+        }
+      }
+      
       showToast(`Generated ${count} AI insight(s)`, "success")
       setSelectedLeads(new Set())
     } catch (error: any) {
+      toast.dismiss(loadingToast)
       console.error("Failed to generate insights:", error)
-      showToast(error.message || "Failed to generate insights. Please try again.", "error")
+      if (error?.upgradeRequired) {
+        toast.error(
+          <div className="flex flex-col gap-2">
+            <p>{error.message || "You've used all your AI insights for this month. Upgrade your plan for more usage."}</p>
+            <Link href="/pricing" className="text-sm underline font-medium hover:text-primary">Upgrade plan →</Link>
+          </div>,
+          { duration: 8000 }
+        )
+      } else {
+        showToast(error.message || "Failed to generate insights. Please try again.", "error")
+      }
     }
   }
 
@@ -329,13 +456,10 @@ export default function SavedLeadsPage() {
       </div>
 
       <Card>
-        <CardHeader>
-          <CardTitle>Filters</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-2">
-              <Label>Search</Label>
+        <CardContent className="py-6">
+          <div className="flex items-center gap-2">
+            {/* Search Leads Field - Left side, fixed smaller width */}
+            <div className="relative w-[300px]">
               <Input
                 placeholder="Search leads..."
                 value={searchQuery}
@@ -343,43 +467,205 @@ export default function SavedLeadsPage() {
                 className="w-full"
               />
             </div>
-            <div className="space-y-2">
-              <Label>Search by Tag</Label>
-              <Input
-                placeholder="Search tags..."
-                value={tagSearchQuery}
-                onChange={(e) => setTagSearchQuery(e.target.value)}
-                className="w-full"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>Status</Label>
-              <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as any)}>
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Statuses</SelectItem>
-                  <SelectItem value="new">New</SelectItem>
-                  <SelectItem value="contacted">Contacted</SelectItem>
-                  <SelectItem value="replied">Replied</SelectItem>
-                  <SelectItem value="closed">Closed</SelectItem>
-                  <SelectItem value="lost">Lost</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Source</Label>
-              <Select value={sourceFilter} onValueChange={(v) => setSourceFilter(v as any)}>
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Sources</SelectItem>
-                  <SelectItem value="website">With Website</SelectItem>
-                  <SelectItem value="no-website">No Website</SelectItem>
-                </SelectContent>
-              </Select>
+
+            {/* Status Filter - Expandable */}
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="sm" className="gap-1.5 border-dashed">
+                  <div className="flex items-center justify-center h-4 w-4 rounded-full border border-current">
+                    <Plus className="h-3 w-3" />
+                  </div>
+                  Status
+                  {selectedStatuses.size < 5 && (
+                    <Badge variant="secondary" className="ml-1 h-5 px-1.5 text-xs">
+                      {selectedStatuses.size}
+                    </Badge>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-64" align="start">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 px-2 py-1.5">
+                    <Search className="h-4 w-4 text-muted-foreground" />
+                    <span className="text-sm font-medium">Status</span>
+                  </div>
+                  <div className="space-y-2">
+                    {(["new", "contacted", "replied", "closed", "lost"] as LeadStatus[]).map((status) => {
+                      const isChecked = selectedStatuses.has(status)
+                      // Count leads with this status, treating null/undefined as "new"
+                      const count = (leads || []).filter(l => {
+                        const leadStatus = l.status || "new"
+                        return leadStatus === status
+                      }).length
+                      return (
+                        <div
+                          key={status}
+                          className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-accent cursor-pointer"
+                          onClick={() => {
+                            const newSet = new Set(selectedStatuses)
+                            if (isChecked) {
+                              newSet.delete(status)
+                            } else {
+                              newSet.add(status)
+                            }
+                            setSelectedStatuses(newSet)
+                          }}
+                        >
+                          <Checkbox
+                            checked={isChecked}
+                            onCheckedChange={(checked) => {
+                              const newSet = new Set(selectedStatuses)
+                              if (checked) {
+                                newSet.add(status)
+                              } else {
+                                newSet.delete(status)
+                              }
+                              setSelectedStatuses(newSet)
+                            }}
+                          />
+                          <span className="text-sm flex-1 capitalize">{status}</span>
+                          <span className="text-xs text-muted-foreground">{count}</span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              </PopoverContent>
+            </Popover>
+
+            {/* Score Filter - Expandable */}
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="sm" className="gap-1.5 border-dashed">
+                  <div className="flex items-center justify-center h-4 w-4 rounded-full border border-current">
+                    <Plus className="h-3 w-3" />
+                  </div>
+                  Score
+                  {scoreSort && (
+                    <Badge variant="secondary" className="ml-1 h-5 px-1.5 text-xs">
+                      {scoreSort === "asc" ? "↑" : "↓"}
+                    </Badge>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-56" align="start">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 px-2 py-1.5">
+                    <ArrowUpDown className="h-4 w-4 text-muted-foreground" />
+                    <span className="text-sm font-medium">Score</span>
+                  </div>
+                  <div className="space-y-1">
+                    <div
+                      className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-accent cursor-pointer"
+                      onClick={() => setScoreSort(scoreSort === "asc" ? null : "asc")}
+                    >
+                      <Checkbox
+                        checked={scoreSort === "asc"}
+                        onCheckedChange={(checked) => setScoreSort(checked ? "asc" : null)}
+                      />
+                      <span className="text-sm flex-1">Ascending</span>
+                    </div>
+                    <div
+                      className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-accent cursor-pointer"
+                      onClick={() => setScoreSort(scoreSort === "desc" ? null : "desc")}
+                    >
+                      <Checkbox
+                        checked={scoreSort === "desc"}
+                        onCheckedChange={(checked) => setScoreSort(checked ? "desc" : null)}
+                      />
+                      <span className="text-sm flex-1">Descending</span>
+                    </div>
+                  </div>
+                </div>
+              </PopoverContent>
+            </Popover>
+
+            {/* View Button - Column Visibility - Far right with space */}
+            <div className="ml-auto">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm" className="gap-1.5">
+                    <SlidersHorizontal className="h-4 w-4" />
+                    View
+                  </Button>
+                </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel>Toggle columns</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuCheckboxItem
+                  checked={visibleColumns.business}
+                  onCheckedChange={(checked) =>
+                    setVisibleColumns({ ...visibleColumns, business: checked })
+                  }
+                >
+                  Business
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem
+                  checked={visibleColumns.source}
+                  onCheckedChange={(checked) =>
+                    setVisibleColumns({ ...visibleColumns, source: checked })
+                  }
+                >
+                  Source
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem
+                  checked={visibleColumns.contact}
+                  onCheckedChange={(checked) =>
+                    setVisibleColumns({ ...visibleColumns, contact: checked })
+                  }
+                >
+                  Contact
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem
+                  checked={visibleColumns.location}
+                  onCheckedChange={(checked) =>
+                    setVisibleColumns({ ...visibleColumns, location: checked })
+                  }
+                >
+                  Location
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem
+                  checked={visibleColumns.status}
+                  onCheckedChange={(checked) =>
+                    setVisibleColumns({ ...visibleColumns, status: checked })
+                  }
+                >
+                  Status
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem
+                  checked={visibleColumns.score}
+                  onCheckedChange={(checked) =>
+                    setVisibleColumns({ ...visibleColumns, score: checked })
+                  }
+                >
+                  Score
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem
+                  checked={visibleColumns.aiStatus}
+                  onCheckedChange={(checked) =>
+                    setVisibleColumns({ ...visibleColumns, aiStatus: checked })
+                  }
+                >
+                  AI Status
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem
+                  checked={visibleColumns.tags}
+                  onCheckedChange={(checked) =>
+                    setVisibleColumns({ ...visibleColumns, tags: checked })
+                  }
+                >
+                  Tags
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem
+                  checked={visibleColumns.notes}
+                  onCheckedChange={(checked) =>
+                    setVisibleColumns({ ...visibleColumns, notes: checked })
+                  }
+                >
+                  Notes
+                </DropdownMenuCheckboxItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             </div>
           </div>
         </CardContent>
@@ -456,20 +742,20 @@ export default function SavedLeadsPage() {
                         )}
                       </Button>
                     </TableHead>
-                    <TableHead>Business</TableHead>
-                    <TableHead>Source</TableHead>
-                    <TableHead>Contact</TableHead>
-                    <TableHead>Location</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Score</TableHead>
-                    <TableHead>AI Status</TableHead>
-                    <TableHead>Tags</TableHead>
-                    <TableHead>Notes</TableHead>
+                    {visibleColumns.business && <TableHead>Business</TableHead>}
+                    {visibleColumns.source && <TableHead>Source</TableHead>}
+                    {visibleColumns.contact && <TableHead>Contact</TableHead>}
+                    {visibleColumns.location && <TableHead>Location</TableHead>}
+                    {visibleColumns.status && <TableHead>Status</TableHead>}
+                    {visibleColumns.score && <TableHead>Score</TableHead>}
+                    {visibleColumns.aiStatus && <TableHead>AI Status</TableHead>}
+                    {visibleColumns.tags && <TableHead>Tags</TableHead>}
+                    {visibleColumns.notes && <TableHead>Notes</TableHead>}
                     <TableHead className="w-[100px]">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredLeads.map((lead) => (
+                  {paginatedLeads.map((lead) => (
                     <TableRow
                       key={lead.id}
                       className="cursor-pointer"
@@ -489,135 +775,151 @@ export default function SavedLeadsPage() {
                           )}
                         </Button>
                       </TableCell>
-                      <TableCell className="font-medium">
-                        {lead.businessName}
-                        <div className="text-xs text-muted-foreground">{lead.category}</div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          {lead.source === "website" ? (
-                            <>
-                              <Globe className="h-4 w-4" />
-                              {lead.websiteUrl && (
-                                <a
-                                  href={lead.websiteUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-sm text-primary hover:underline flex items-center gap-1"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  {truncateUrl(cleanUrl(lead.websiteUrl))}
-                                  <ExternalLink className="h-3 w-3" />
-                                </a>
-                              )}
-                            </>
-                          ) : (
-                            <>
-                              <Users className="h-4 w-4" />
-                              {("website" in lead && lead.website) ? (
-                                <a
-                                  href={lead.website}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-sm text-primary hover:underline flex items-center gap-1"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  {truncateUrl(cleanUrl(lead.website))}
-                                  <ExternalLink className="h-3 w-3" />
-                                </a>
-                              ) : (
-                                <Badge variant="destructive">No Website</Badge>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="text-sm">
-                          {lead.phone && <div>{lead.phone}</div>}
-                          {lead.email && (
-                            <div className="text-muted-foreground">{lead.email}</div>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>{lead.location}</TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            lead.status === "new"
-                              ? "default"
-                              : lead.status === "contacted"
-                              ? "secondary"
-                              : lead.status === "replied"
-                              ? "outline"
-                              : lead.status === "closed"
-                              ? "default"
-                              : "destructive"
-                          }
-                          className="w-[80px] justify-center"
-                        >
-                          {lead.status === "new"
-                            ? "New"
-                            : lead.status === "contacted"
-                            ? "Contacted"
-                            : lead.status === "replied"
-                            ? "Replied"
-                            : lead.status === "closed"
-                            ? "Closed"
-                            : lead.status === "lost"
-                            ? "Lost"
-                            : "New"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            (lead.confidenceScore || lead.opportunityScore || 0) >= 90
-                              ? "default"
-                              : (lead.confidenceScore || lead.opportunityScore || 0) >= 70
-                              ? "secondary"
-                              : "outline"
-                          }
-                        >
-                          {lead.confidenceScore || lead.opportunityScore || "-"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        {lead.aiVerified ? (
-                          <Badge variant="default" className="bg-green-500/10 text-green-600 border border-green-500/20">
-                            <Sparkles className="mr-1 h-3 w-3" />
-                            AI Verified
+                      {visibleColumns.business && (
+                        <TableCell className="font-medium">
+                          {lead.businessName}
+                          <div className="text-xs text-muted-foreground">{lead.category}</div>
+                        </TableCell>
+                      )}
+                      {visibleColumns.source && (
+                        <TableCell>
+                          <div className="flex items-center gap-2">
+                            {lead.source === "website" ? (
+                              <>
+                                <Globe className="h-4 w-4" />
+                                {lead.websiteUrl && (
+                                  <a
+                                    href={cleanUrl(lead.websiteUrl)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-sm text-primary hover:underline flex items-center gap-1"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    {truncateUrl(cleanUrl(lead.websiteUrl))}
+                                    <ExternalLink className="h-3 w-3" />
+                                  </a>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <Users className="h-4 w-4" />
+                                {("website" in lead && lead.website) ? (
+                                  <a
+                                    href={cleanUrl(lead.website)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-sm text-primary hover:underline flex items-center gap-1"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    {truncateUrl(cleanUrl(lead.website))}
+                                    <ExternalLink className="h-3 w-3" />
+                                  </a>
+                                ) : (
+                                  <Badge variant="destructive">No Website</Badge>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </TableCell>
+                      )}
+                      {visibleColumns.contact && (
+                        <TableCell>
+                          <div className="text-sm">
+                            {lead.phone && <div>{lead.phone}</div>}
+                            {lead.email && (
+                              <div className="text-muted-foreground">{lead.email}</div>
+                            )}
+                          </div>
+                        </TableCell>
+                      )}
+                      {visibleColumns.location && <TableCell>{lead.location}</TableCell>}
+                      {visibleColumns.status && (
+                        <TableCell>
+                          <Badge
+                            variant={
+                              (lead.status || "new") === "new"
+                                ? "default"
+                                : (lead.status || "new") === "contacted"
+                                ? "secondary"
+                                : (lead.status || "new") === "replied"
+                                ? "outline"
+                                : (lead.status || "new") === "closed"
+                                ? "default"
+                                : "destructive"
+                            }
+                            className="w-[80px] justify-center"
+                          >
+                            {(lead.status || "new") === "new"
+                              ? "New"
+                              : (lead.status || "new") === "contacted"
+                              ? "Contacted"
+                              : (lead.status || "new") === "replied"
+                              ? "Replied"
+                              : (lead.status || "new") === "closed"
+                              ? "Closed"
+                              : (lead.status || "new") === "lost"
+                              ? "Lost"
+                              : "New"}
                           </Badge>
-                        ) : lead.aiDecision === "PASS" ? (
-                          <Badge variant="secondary">
-                            AI Pass
+                        </TableCell>
+                      )}
+                      {visibleColumns.score && (
+                        <TableCell>
+                          <Badge
+                            variant={
+                              (lead.confidenceScore || lead.opportunityScore || 0) >= 90
+                                ? "default"
+                                : (lead.confidenceScore || lead.opportunityScore || 0) >= 70
+                                ? "secondary"
+                                : "outline"
+                            }
+                          >
+                            {lead.confidenceScore || lead.opportunityScore || "-"}
                           </Badge>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">-</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap gap-1">
-                          {lead.tags && lead.tags.length > 0 ? (
-                            lead.tags.map((tag) => (
-                              <Badge key={tag} variant="outline" className="text-xs">
-                                {tag}
-                              </Badge>
-                            ))
+                        </TableCell>
+                      )}
+                      {visibleColumns.aiStatus && (
+                        <TableCell>
+                          {lead.aiVerified ? (
+                            <Badge variant="default" className="bg-green-500/10 text-green-600 border border-green-500/20">
+                              <Sparkles className="mr-1 h-3 w-3" />
+                              AI Verified
+                            </Badge>
+                          ) : lead.aiDecision === "PASS" ? (
+                            <Badge variant="secondary">
+                              AI Pass
+                            </Badge>
                           ) : (
-                            <span className="text-xs text-muted-foreground">No tags</span>
+                            <span className="text-xs text-muted-foreground">-</span>
                           )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="w-[200px] text-sm text-muted-foreground">
-                          {lead.notes ? (
-                            <p className="line-clamp-3">{lead.notes}</p>
-                          ) : (
-                            <span className="text-muted-foreground">No notes</span>
-                          )}
-                        </div>
-                      </TableCell>
+                        </TableCell>
+                      )}
+                      {visibleColumns.tags && (
+                        <TableCell>
+                          <div className="flex flex-wrap gap-1">
+                            {lead.tags && lead.tags.length > 0 ? (
+                              lead.tags.map((tag) => (
+                                <Badge key={tag} variant="outline" className="text-xs">
+                                  {tag}
+                                </Badge>
+                              ))
+                            ) : (
+                              <span className="text-xs text-muted-foreground">No tags</span>
+                            )}
+                          </div>
+                        </TableCell>
+                      )}
+                      {visibleColumns.notes && (
+                        <TableCell>
+                          <div className="w-[200px] text-sm text-muted-foreground">
+                            {lead.notes ? (
+                              <p className="line-clamp-3">{lead.notes}</p>
+                            ) : (
+                              <span className="text-muted-foreground">No notes</span>
+                            )}
+                          </div>
+                        </TableCell>
+                      )}
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         <div className="flex gap-1">
                           <Button
@@ -627,7 +929,11 @@ export default function SavedLeadsPage() {
                             disabled={generatingInsightFor === lead.id}
                             title="Generate AI Insight"
                           >
-                            <Sparkles className={`h-4 w-4 ${generatingInsightFor === lead.id ? "animate-pulse" : ""}`} />
+                            {generatingInsightFor === lead.id ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-4 w-4" />
+                            )}
                           </Button>
                           <Button
                             variant="ghost"
@@ -656,6 +962,21 @@ export default function SavedLeadsPage() {
               </Table>
             </div>
           </CardContent>
+          {totalLeads > 10 && (
+            <div className="border-t px-6 py-4">
+              <Pagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={totalLeads}
+                itemsPerPage={rowsPerPage}
+                onPageChange={setCurrentPage}
+                onItemsPerPageChange={(newRowsPerPage) => {
+                  setRowsPerPage(newRowsPerPage)
+                  setCurrentPage(1)
+                }}
+              />
+            </div>
+          )}
         </Card>
       )}
 

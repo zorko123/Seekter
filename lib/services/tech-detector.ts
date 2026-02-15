@@ -309,9 +309,36 @@ async function detectWithPatterns(
 }
 
 /**
- * Detect technologies using Playwright (slower, with JS execution)
+ * Call the remote tech-detection worker (Render/Fly) when TECH_DETECTION_WORKER_URL is set.
+ */
+async function callPlaywrightWorker(url: string): Promise<TechnologyDetectionResult | null> {
+  const baseUrl = process.env.TECH_DETECTION_WORKER_URL
+  if (!baseUrl?.trim()) return null
+  const workerUrl = `${baseUrl.replace(/\/$/, '')}/detect`
+  try {
+    const res = await fetch(workerUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+      signal: AbortSignal.timeout(45000), // 45s total
+    })
+    if (!res.ok) return null
+    const data = await res.json()
+    return data as TechnologyDetectionResult
+  } catch (err) {
+    console.error('[Tech Detection] Worker request failed:', err)
+    return null
+  }
+}
+
+/**
+ * Detect technologies using Playwright (slower, with JS execution).
+ * Uses remote worker when TECH_DETECTION_WORKER_URL is set (e.g. on Vercel).
  */
 async function detectWithPlaywright(url: string): Promise<TechnologyDetectionResult | null> {
+  const workerResult = await callPlaywrightWorker(url)
+  if (workerResult) return workerResult
+  // Fall back to local Playwright only when no worker or worker failed
   let browser: Browser | null = null
   let page: Page | null = null
 

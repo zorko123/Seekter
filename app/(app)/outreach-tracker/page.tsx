@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { MessageSquare, Plus, Calendar, Phone, Mail, Share2, Pencil, Trash2 } from "lucide-react"
+import { MessageSquare, Plus, Calendar, Phone, Mail, Share2, Pencil, Trash2, CheckSquare } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Table,
@@ -31,12 +31,14 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { fetchOutreachEvents, createOutreachEvent, updateOutreachEvent, deleteOutreachEvent } from "@/lib/api/outreach"
+import { fetchOutreachEvents, createOutreachEvent, updateOutreachEvent, deleteOutreachEvent, bulkDeleteOutreachEvents } from "@/lib/api/outreach"
 import { fetchLeads } from "@/lib/api/leads"
 import { showToast } from "@/lib/utils/toast"
 import { useEffect } from "react"
 import type { OutreachEvent, OutreachChannel, Lead } from "@/lib/seekter/types"
 import { ConfirmDialog } from "@/components/app/ConfirmDialog"
+import { Checkbox } from "@/components/ui/checkbox"
+import { ScrollArea } from "@/components/ui/scroll-area"
 
 export default function OutreachTrackerPage() {
   const [outreach, setOutreach] = useState<OutreachEvent[]>([])
@@ -84,11 +86,13 @@ export default function OutreachTrackerPage() {
   const [eventToDelete, setEventToDelete] = useState<string | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
   const [newOutreach, setNewOutreach] = useState({
-    leadId: "",
+    leadIds: [] as string[],
     channel: "email" as OutreachChannel,
     notes: "",
     followUpDays: 0,
   })
+  const [selectedEvents, setSelectedEvents] = useState<Set<string>>(new Set())
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false)
 
   const formatDate = (timestamp: string) => {
     return new Date(timestamp).toLocaleDateString("en-US", {
@@ -101,24 +105,34 @@ export default function OutreachTrackerPage() {
   }
 
   const handleAddOutreach = async () => {
+    if (newOutreach.leadIds.length === 0) {
+      showToast("Please select at least one lead", "error")
+      return
+    }
+
     try {
       const contactedAt = new Date().toISOString()
       const nextFollowUp = newOutreach.followUpDays > 0
         ? new Date(Date.now() + newOutreach.followUpDays * 24 * 60 * 60 * 1000).toISOString()
         : undefined
 
-      const event: Omit<OutreachEvent, "id"> = {
-        leadId: newOutreach.leadId,
+      // Create multiple events for selected leads
+      const events: Omit<OutreachEvent, "id">[] = newOutreach.leadIds.map(leadId => ({
+        leadId,
         channel: newOutreach.channel,
         contactedAt,
         nextFollowUp,
         notes: newOutreach.notes || undefined,
-      }
-      const createdEvent = await createOutreachEvent(event)
-      setOutreach((prev) => [createdEvent, ...prev])
+      }))
+
+      const createdEvents = await Promise.all(
+        events.map(event => createOutreachEvent(event))
+      )
+
+      setOutreach((prev) => [...createdEvents, ...prev])
       setIsDialogOpen(false)
-      setNewOutreach({ leadId: "", channel: "email", notes: "", followUpDays: 0 })
-      showToast("Outreach event created", "success")
+      setNewOutreach({ leadIds: [], channel: "email", notes: "", followUpDays: 0 })
+      showToast(`Created ${createdEvents.length} outreach event${createdEvents.length > 1 ? 's' : ''}`, "success")
     } catch (error) {
       console.error("Failed to create outreach event:", error)
       showToast("Failed to create outreach event. Please try again.", "error")
@@ -176,6 +190,47 @@ export default function OutreachTrackerPage() {
     }
   }
 
+  const handleBulkDelete = async () => {
+    if (selectedEvents.size === 0) {
+      showToast("Please select at least one event to delete", "error")
+      return
+    }
+
+    setIsBulkDeleting(true)
+    try {
+      await bulkDeleteOutreachEvents(Array.from(selectedEvents))
+      setOutreach((prev) => prev.filter((e) => !selectedEvents.has(e.id)))
+      showToast(`Deleted ${selectedEvents.size} outreach event${selectedEvents.size > 1 ? 's' : ''}`, "success")
+      setSelectedEvents(new Set())
+    } catch (error) {
+      console.error("Failed to delete outreach events:", error)
+      const errorMessage = error instanceof Error ? error.message : "Failed to delete outreach events. Please try again."
+      showToast(errorMessage, "error")
+    } finally {
+      setIsBulkDeleting(false)
+    }
+  }
+
+  const toggleEventSelection = (eventId: string) => {
+    setSelectedEvents((prev) => {
+      const newSet = new Set(prev)
+      if (newSet.has(eventId)) {
+        newSet.delete(eventId)
+      } else {
+        newSet.add(eventId)
+      }
+      return newSet
+    })
+  }
+
+  const toggleSelectAll = () => {
+    if (selectedEvents.size === outreach.length) {
+      setSelectedEvents(new Set())
+    } else {
+      setSelectedEvents(new Set(outreach.map(e => e.id)))
+    }
+  }
+
   return (
     <div className="flex flex-1 flex-col gap-6 p-4 md:p-6">
       <div className="flex items-center justify-between">
@@ -199,24 +254,43 @@ export default function OutreachTrackerPage() {
             </DialogHeader>
             <div className="space-y-4 py-4">
               <div className="space-y-2">
-                <Label htmlFor="lead">Lead</Label>
-                <Select
-                  value={newOutreach.leadId}
-                  onValueChange={(value) =>
-                    setNewOutreach((prev) => ({ ...prev, leadId: value }))
-                  }
-                >
-                  <SelectTrigger id="lead" className="w-full">
-                    <SelectValue placeholder="Select a lead" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {leads.map((lead) => (
-                      <SelectItem key={lead.id} value={lead.id}>
-                        {lead.businessName} - {lead.location}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label htmlFor="lead">Leads (Select multiple)</Label>
+                <div className="border rounded-md p-4 max-h-[200px] overflow-y-auto">
+                  {leads.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No saved leads available</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {leads.map((lead) => (
+                        <div key={lead.id} className="flex items-center space-x-2">
+                          <Checkbox
+                            id={`lead-${lead.id}`}
+                            checked={newOutreach.leadIds.includes(lead.id)}
+                            onCheckedChange={(checked) => {
+                              setNewOutreach((prev) => {
+                                if (checked) {
+                                  return { ...prev, leadIds: [...prev.leadIds, lead.id] }
+                                } else {
+                                  return { ...prev, leadIds: prev.leadIds.filter(id => id !== lead.id) }
+                                }
+                              })
+                            }}
+                          />
+                          <Label
+                            htmlFor={`lead-${lead.id}`}
+                            className="text-sm font-normal cursor-pointer flex-1"
+                          >
+                            {lead.businessName} - {lead.location}
+                          </Label>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {newOutreach.leadIds.length > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {newOutreach.leadIds.length} lead{newOutreach.leadIds.length > 1 ? 's' : ''} selected
+                  </p>
+                )}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="channel">Channel</Label>
@@ -298,6 +372,17 @@ export default function OutreachTrackerPage() {
                 <CardTitle>Outreach Events ({outreach.length})</CardTitle>
                 <CardDescription>Your outreach history</CardDescription>
               </div>
+              {selectedEvents.size > 0 && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={handleBulkDelete}
+                  disabled={isBulkDeleting}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete Selected ({selectedEvents.size})
+                </Button>
+              )}
             </div>
           </CardHeader>
           <CardContent className="flex-1 overflow-hidden">
@@ -305,6 +390,12 @@ export default function OutreachTrackerPage() {
               <Table>
                 <TableHeader>
                   <TableRow>
+                    <TableHead className="w-[50px]">
+                      <Checkbox
+                        checked={selectedEvents.size === outreach.length && outreach.length > 0}
+                        onCheckedChange={toggleSelectAll}
+                      />
+                    </TableHead>
                     <TableHead>Lead ID</TableHead>
                     <TableHead>Channel</TableHead>
                     <TableHead>Contacted</TableHead>
@@ -319,6 +410,12 @@ export default function OutreachTrackerPage() {
                     const ChannelIcon = channelIcons[event.channel]
                     return (
                       <TableRow key={event.id}>
+                        <TableCell>
+                          <Checkbox
+                            checked={selectedEvents.has(event.id)}
+                            onCheckedChange={() => toggleEventSelection(event.id)}
+                          />
+                        </TableCell>
                         <TableCell className="font-medium">
                           {leads.find((l) => l.id === event.leadId)?.businessName || event.leadId}
                         </TableCell>

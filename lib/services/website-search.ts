@@ -6,6 +6,7 @@
  */
 
 import type { SearchCriteria, WebsiteLead, ScoringBreakdown, ConfidenceTier, AIDecision } from "@/lib/seekter/types"
+import { NoLeadsFoundError } from "./client-search"
 import { 
   classifyUrl, 
   shouldFilterUrl, 
@@ -30,6 +31,7 @@ interface WebsiteSearchOptions {
   engineId?: string
   openaiApiKey?: string
   aiModel?: string
+  maxApiCallsPerScan?: number
 }
 
 // Rejected lead interface for tracking
@@ -67,7 +69,7 @@ async function searchWebsitesGooglePage(
   options: WebsiteSearchOptions,
   start: number = 1,
   seenDomains: Set<string> = new Set()
-): Promise<{ results: WebsiteLead[]; hasMore: boolean; totalResults: number }> {
+): Promise<{ results: WebsiteLead[]; hasMore: boolean; totalResults: number; totalResultsProcessed: number }> {
   const { apiKey, engineId, openaiApiKey, aiModel } = options
   
   if (!apiKey || !engineId) {
@@ -111,8 +113,10 @@ async function searchWebsitesGooglePage(
   
   // Process results
   const results: WebsiteLead[] = []
+  let itemsProcessed = 0 // Track total items processed (including filtered)
   
   for (const item of data.items || []) {
+    itemsProcessed++ // Count every item we process, even if filtered
     try {
       const websiteUrl = item.link
       const businessName = item.title || "Unknown Business"
@@ -280,16 +284,42 @@ async function searchWebsitesGooglePage(
       const primaryPhone = mergedPhones.length > 0 ? mergedPhones[0] : undefined
       const additionalPhones = mergedPhones.length > 1 ? mergedPhones.slice(1) : undefined
       
+      // Filter rejected emails BEFORE contact check
+      // Rejected emails are completely filtered out - never shown to users
+      let validEmail = contactInfoFromHtml.email || contactInfoFromSnippet.email
+      
+      // Check if primary email is rejected - filter it out completely
+      if (validEmail && isRejectedEmail(validEmail)) {
+        console.log(`Found rejected email pattern: ${validEmail} - filtering out completely (not shown to users)`)
+        validEmail = undefined
+      }
+      
+      // Check snippet email if it exists and is different
+      if (contactInfoFromSnippet.email && 
+          contactInfoFromSnippet.email !== contactInfoFromHtml.email && 
+          !isRejectedEmail(contactInfoFromSnippet.email)) {
+        // If we don't have a valid email yet, use snippet email
+        if (!validEmail) {
+          validEmail = contactInfoFromSnippet.email
+        }
+      } else if (contactInfoFromSnippet.email && 
+                 contactInfoFromSnippet.email !== contactInfoFromHtml.email && 
+                 isRejectedEmail(contactInfoFromSnippet.email)) {
+        // Rejected snippet email - filter it out completely
+        console.log(`Found rejected email pattern in snippet: ${contactInfoFromSnippet.email} - filtering out completely`)
+      }
+      
       // Merge contact info: prioritize HTML over snippet (HTML is more reliable)
       const contactInfo = {
-        email: contactInfoFromHtml.email || contactInfoFromSnippet.email,
+        email: validEmail, // Only valid (non-rejected) emails - rejected emails are never shown
         phone: primaryPhone,
         // Store additional phones (if more than one found)
         additionalPhones: additionalPhones,
-        // Store snippet email separately if it's different from HTML email
+        // Store snippet email separately if it's different from HTML email (only if valid and not rejected)
         emailFromSnippet: contactInfoFromSnippet.email && 
                          contactInfoFromSnippet.email !== contactInfoFromHtml.email && 
-                         contactInfoFromHtml.email 
+                         contactInfoFromHtml.email && 
+                         !isRejectedEmail(contactInfoFromSnippet.email)
                          ? contactInfoFromSnippet.email 
                          : undefined,
         // Store snippet phone separately if it's different from HTML phone (for backward compatibility)
@@ -301,25 +331,14 @@ async function searchWebsitesGooglePage(
                          : undefined,
       }
       
-      // STAGE 3: Contact-based filtering
+      // STAGE 3: Contact-based filtering (AFTER filtering rejected emails)
+      // Re-check contact info after filtering rejected emails
       if (!contactInfo.phone && !contactInfo.email) {
-        console.log(`Skipping lead without contact info: ${businessName}`)
+        console.log(`Skipping lead without contact info (after filtering rejected emails): ${businessName}`)
         addRejectedLead({
           businessName,
           websiteUrl: normalizedUrl,
-          rejectionReason: "No contact information (phone or email) found",
-          rejectionStage: 'contact_filter',
-        })
-        continue
-      }
-      
-      // Filter out leads with rejected email patterns
-      if (contactInfo.email && isRejectedEmail(contactInfo.email)) {
-        console.log(`Skipping lead with rejected email pattern: ${contactInfo.email}`)
-        addRejectedLead({
-          businessName,
-          websiteUrl: normalizedUrl,
-          rejectionReason: `Rejected email pattern: ${contactInfo.email}`,
+          rejectionReason: "No contact information (phone or email) found after filtering rejected emails",
           rejectionStage: 'contact_filter',
         })
         continue
@@ -487,7 +506,7 @@ async function searchWebsitesGooglePage(
         phone: contactInfo.phone,
         phoneFromSnippet: contactInfo.phoneFromSnippet,
         additionalPhones: contactInfo.additionalPhones,
-        email: contactInfo.email,
+        email: contactInfo.email, // Only valid emails - rejected emails are never shown
         emailFromSnippet: contactInfo.emailFromSnippet,
         location: criteria.city || "Unknown",
         category,
@@ -524,7 +543,7 @@ async function searchWebsitesGooglePage(
     }
   }
 
-  return { results, hasMore, totalResults }
+  return { results, hasMore, totalResults, totalResultsProcessed: itemsProcessed }
 }
 
 /**
@@ -535,7 +554,7 @@ async function searchWebsitesGooglePage(
 export async function searchWebsitesGoogle(
   criteria: SearchCriteria,
   options: WebsiteSearchOptions
-): Promise<WebsiteLead[]> {
+): Promise<{ results: WebsiteLead[]; apiCallsUsed: number }> {
   // Clear rejected leads buffer for new search
   clearRejectedLeadsBuffer()
 
@@ -544,14 +563,21 @@ export async function searchWebsitesGoogle(
   const seenDomains = new Set<string>()
   let start = 1
   let hasMore = true
-  const maxApiCalls = 10 // Google Custom Search API max is 100 results (10 pages of 10)
+  const maxApiCalls = options.maxApiCallsPerScan || 10 // Use plan limit or default
+  const maxResultsProcessed = Math.max(50, maxApiCalls * 10) // At least 50 results before stopping with no valid leads
+  let apiCallCount = 0
+  let totalResultsProcessed = 0
   
   console.log(`[Search] Starting search for ${maxResults} leads`)
 
-  while (allResults.length < maxResults && hasMore && start <= maxApiCalls * 10) {
-    console.log(`[Search] Fetching page starting at ${start}, currently have ${allResults.length}/${maxResults} leads`)
+  while (allResults.length < maxResults && hasMore && start <= 100 && apiCallCount < maxApiCalls && totalResultsProcessed < maxResultsProcessed) {
+    apiCallCount++
+    console.log(`[Search] Fetching page starting at ${start}, currently have ${allResults.length}/${maxResults} leads, processed ${totalResultsProcessed} results`)
     
     const pageResult = await searchWebsitesGooglePage(criteria, options, start, seenDomains)
+    
+    // Track total results processed (including filtered ones)
+    totalResultsProcessed += pageResult.totalResultsProcessed || 0
     
     // Add results from this page
     allResults.push(...pageResult.results)
@@ -560,7 +586,7 @@ export async function searchWebsitesGoogle(
     hasMore = pageResult.hasMore
     start += 10 // Google API returns 10 results per page
     
-    console.log(`[Search] Page complete: got ${pageResult.results.length} leads, total: ${allResults.length}/${maxResults}`)
+    console.log(`[Search] Page complete: got ${pageResult.results.length} leads, total: ${allResults.length}/${maxResults}, processed ${totalResultsProcessed} results`)
     
     // If we got no results from this page, break to avoid infinite loop
     if (pageResult.results.length === 0 && !hasMore) {
@@ -573,13 +599,27 @@ export async function searchWebsitesGoogle(
       console.log(`[Search] Reached target of ${maxResults} leads, stopping search`)
       break
     }
+    
+    // Stop if we've processed 50 results and still have no leads
+    if (totalResultsProcessed >= maxResultsProcessed && allResults.length === 0) {
+      console.log(`[Search] Processed ${totalResultsProcessed} results with no valid leads, stopping search`)
+      break
+    }
+  }
+
+  // If no leads found after extensive searching, throw error
+  if (allResults.length === 0) {
+    const reason = totalResultsProcessed >= maxResultsProcessed 
+      ? `processed ${totalResultsProcessed} results`
+      : `made ${apiCallCount} API calls`
+    throw new NoLeadsFoundError(`No leads found after ${reason}. All results were filtered or rejected. Please adjust your search criteria or navigate to lead navigation.`)
   }
 
   // Return exactly maxResults (or fewer if we ran out)
   const finalResults = allResults.slice(0, maxResults)
-  console.log(`[Search] Search complete: returning ${finalResults.length} leads (target was ${maxResults})`)
+  console.log(`[Search] Search complete: returning ${finalResults.length} leads (target was ${maxResults}), used ${apiCallCount} API calls`)
   
-  return finalResults
+  return { results: finalResults, apiCallsUsed: apiCallCount }
 }
 
 /**
@@ -832,7 +872,8 @@ function extractContactInfo(html: string): {
     const emailMatches = html.matchAll(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g)
     let email: string | undefined = undefined
     
-    // Find the first valid (non-placeholder) email
+    // Find the first valid (non-placeholder, non-rejected) email
+    // Rejected emails are completely filtered out - never shown to users
     for (const match of emailMatches) {
       let candidateEmail = match[0]
       
@@ -869,10 +910,18 @@ function extractContactInfo(html: string): {
       }
       
       // Skip placeholder emails
-      if (!isPlaceholderEmail(candidateEmail)) {
-        email = candidateEmail
-        break
+      if (isPlaceholderEmail(candidateEmail)) {
+        continue
       }
+      
+      // Skip rejected emails completely - they are never shown to users
+      if (isRejectedEmail(candidateEmail)) {
+        continue
+      }
+      
+      // Found a valid (non-placeholder, non-rejected) email
+      email = candidateEmail
+      break
     }
     
     // Extract ALL phone numbers (international-friendly regex)
@@ -1224,109 +1273,3 @@ function getPlatformDomain(platform: WebsiteLead["platform"]): string {
   }
   return domains[platform] || ""
 }
-
-/**
- * Mock search (current implementation)
- */
-export async function searchWebsitesMock(
-  criteria: SearchCriteria
-): Promise<WebsiteLead[]> {
-  const platforms: WebsiteLead["platform"][] = ["Webflow", "WordPress", "Wix", "Framer", "Other"]
-  const categories = ["Restaurant", "Fitness", "Retail", "Healthcare", "Legal", "Real Estate"]
-  const results: WebsiteLead[] = []
-  const seenDomains = new Set<string>()
-
-  // Clear rejected leads buffer for new search
-  clearRejectedLeadsBuffer()
-
-  for (let i = 0; i < criteria.maxResults; i++) {
-    const rawUrl = `https://example${i + 1}.com`
-    const normalizedUrl = normalizeUrl(rawUrl)
-    const normalizedDomain = normalizeDomain(rawUrl)
-    
-    // Skip duplicates
-    if (seenDomains.has(normalizedDomain)) {
-      continue
-    }
-    seenDomains.add(normalizedDomain)
-    
-    // Mock analysis data
-    const hasContactInfo = true
-    const hasBusinessKeywords = i % 2 === 0
-    const hasMapsListing = i % 3 === 0
-    const hasSocialPresence = i % 4 === 0
-    const isCustomDomain = true
-    const platform = (criteria.platform && criteria.platform !== "Any" ? criteria.platform : platforms[i % platforms.length]) as WebsiteLead["platform"]
-    
-    const analysis = {
-      platform,
-      qualitySignals: {
-        hasMetaDescription: i % 2 === 0,
-        hasOpenGraph: i % 3 === 0,
-        mobileFriendly: i % 4 !== 0,
-        loadSpeed: (i % 3 === 0 ? "fast" : i % 3 === 1 ? "medium" : "slow") as "fast" | "medium" | "slow",
-      },
-      hasContactInfo,
-      hasBusinessKeywords,
-      hasMapsListing,
-      hasSocialPresence,
-      isCustomDomain,
-      htmlFetchFailed: false, // Mock data always has HTML
-    }
-    
-    // Build mock scoring breakdown
-    const scoringBreakdown: ScoringBreakdown = {
-      domainTldCheck: 20,
-      cleanHomepageUrl: 10,
-      htmlFetched: 10,
-      commercialCtas: hasBusinessKeywords ? 15 : 0,
-      businessIdentity: 15,
-      cmsDetected: platform !== "Other" ? 5 : 0,
-      performanceOk: 5,
-      aiDecision: 15, // Mock AI always passes
-      total: 0,
-    }
-    scoringBreakdown.total = 
-      scoringBreakdown.domainTldCheck +
-      scoringBreakdown.cleanHomepageUrl +
-      scoringBreakdown.htmlFetched +
-      scoringBreakdown.commercialCtas +
-      scoringBreakdown.businessIdentity +
-      scoringBreakdown.cmsDetected +
-      scoringBreakdown.performanceOk +
-      scoringBreakdown.aiDecision
-    
-    const confidenceTier = getConfidenceTier(scoringBreakdown.total)
-    const aiVerified = scoringBreakdown.total >= 80
-    
-    results.push({
-      id: `lead-${Date.now()}-${i}`,
-      source: "website" as const,
-      businessName: `${criteria.niche || "Business"} ${i + 1}`,
-      websiteUrl: normalizedUrl,
-      platform,
-      phone: `+1 (555) ${100 + i}-${1000 + i}`,
-      email: `contact${i + 1}@example.com`,
-      location: criteria.city || `City ${i + 1}`,
-      category: categories[i % categories.length],
-      notes: "",
-      tags: [],
-      qualitySignals: analysis.qualitySignals,
-      opportunityScore: scoringBreakdown.total,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      // New AI verification fields
-      aiVerified,
-      aiDecision: "PASS" as AIDecision,
-      aiReason: "Mock lead - automatically passed",
-      aiConfidence: 9, // 9 out of 10
-      confidenceScore: scoringBreakdown.total,
-      confidenceTier,
-      scoringBreakdown,
-      isRejected: false,
-    })
-  }
-  
-  return results
-}
-

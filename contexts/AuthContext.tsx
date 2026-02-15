@@ -9,7 +9,7 @@ interface AuthContextType {
   user: User | null
   loading: boolean
   signIn: (email: string, password: string, redirectTo?: string) => Promise<void>
-  signUp: (email: string, password: string) => Promise<void>
+  signUp: (email: string, password: string, name?: string) => Promise<void>
   signInWithMagicLink: (email: string) => Promise<void>
   signOut: () => Promise<void>
 }
@@ -39,7 +39,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => subscription.unsubscribe()
   }, [])
 
-  const signIn = async (email: string, password: string, redirectTo: string = "/find-websites") => {
+  const signIn = async (email: string, password: string, redirectTo: string = "/pricing") => {
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
@@ -54,30 +54,71 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(data.session.user)
     setLoading(false)
     
-    // Force a page reload to ensure cookies are available to middleware
-    // This is the most reliable way to ensure middleware sees the session
-    window.location.href = redirectTo
+    // Check subscription status and redirect accordingly
+    // This avoids the redirect loop through check-subscription
+    try {
+      const response = await fetch("/api/subscription/has-active")
+      if (response.ok) {
+        const data = await response.json()
+        if (data.hasActive) {
+          // User has active subscription, redirect to find-websites
+          window.location.href = "/find-websites"
+        } else {
+          // No active subscription, redirect to pricing or provided redirect
+          window.location.href = redirectTo
+        }
+      } else {
+        // If check fails, use provided redirect or default to pricing
+        window.location.href = redirectTo
+      }
+    } catch (error) {
+      console.error("Error checking subscription after sign in:", error)
+      // On error, use provided redirect or default to pricing
+      window.location.href = redirectTo
+    }
   }
 
-  const signUp = async (email: string, password: string) => {
+  const signUp = async (email: string, password: string, name?: string) => {
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
         emailRedirectTo: `${window.location.origin}/auth/callback`,
+        data: {
+          name: name || null,
+        },
       },
     })
     if (error) throw error
     
-    // If email confirmation is required, the user won't be signed in immediately
-    // If email confirmation is disabled, they'll be signed in automatically
-    if (data.user && data.session) {
-      // User is signed in immediately (email confirmation disabled)
-      setUser(data.session.user)
-      setLoading(false)
-      window.location.href = "/find-websites"
+    // Create or update user profile with name
+    if (data.user && name) {
+      const { error: profileError } = await supabase
+        .from("user_profiles")
+        .upsert({
+          user_id: data.user.id,
+          name: name,
+        }, {
+          onConflict: "user_id"
+        })
+      
+      if (profileError) {
+        console.error("Error creating user profile:", profileError)
+        // Don't throw - profile will be created by trigger if it fails
+      }
     }
-    // If no session, email confirmation is required - user will be notified via toast
+    
+    // If user is automatically signed in (email confirmation disabled), sign them out
+    // and redirect to sign-in page
+    if (data.user && data.session) {
+      // Sign out the automatically created session
+      await supabase.auth.signOut()
+      setUser(null)
+      setLoading(false)
+    }
+    
+    // Always redirect to sign-in page after sign-up
+    // User will need to sign in manually
   }
 
   const signInWithMagicLink = async (email: string) => {

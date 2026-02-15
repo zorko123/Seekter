@@ -6,6 +6,13 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import {
+  Carousel,
+  CarouselContent,
+  CarouselItem,
+  CarouselNext,
+  CarouselPrevious,
+} from "@/components/ui/carousel"
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -126,69 +133,81 @@ export function SavedSearches({ source, onLoadSearch, currentCriteria }: SavedSe
         </Dialog>
       </div>
       {savedSearches.length > 0 ? (
-        <div className="space-y-2">
-          {savedSearches.map((search) => (
-            <Card key={search.id} className="p-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <BookmarkCheck className="h-4 w-4 text-primary shrink-0" />
-                    <span className="font-medium text-sm truncate">{search.name}</span>
-                  </div>
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {search.criteria.niche && (
-                      <Badge variant="outline" className="text-xs">
-                        {search.criteria.niche}
-                      </Badge>
-                    )}
-                    {search.criteria.city && (
-                      <Badge variant="outline" className="text-xs">
-                        {search.criteria.city}
-                      </Badge>
-                    )}
-                    {search.criteria.maxResults && (
-                      <Badge variant="secondary" className="text-xs">
-                        Max: {search.criteria.maxResults}
-                      </Badge>
-                    )}
-                    {/* Show platform for website source */}
-                    {source === "website" && search.criteria.platform && (
-                      <Badge variant="secondary" className="text-xs">
-                        {search.criteria.platform}
-                      </Badge>
-                    )}
-                    {/* Show online presence for no-website source */}
-                    {source === "no-website" && search.criteria.onlinePresence && (
-                      <Badge variant="secondary" className="text-xs">
-                        {getOnlinePresenceLabel(search.criteria.onlinePresence)}
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onLoadSearch(search)}
-                  >
-                    Load
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8"
-                    onClick={() => confirmDelete(search.id)}
-                    disabled={deletingId === search.id}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
+        <div className="pt-4">
+          <Carousel className="w-full">
+            <CarouselContent className="-ml-2">
+              {savedSearches.map((search) => (
+                <CarouselItem key={search.id} className="pl-2 basis-full">
+                  <Card className="p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <BookmarkCheck className="h-4 w-4 text-primary shrink-0" />
+                          <span className="font-medium text-sm truncate">{search.name}</span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {search.criteria.niche && (
+                            <Badge variant="outline" className="text-xs">
+                              {search.criteria.niche}
+                            </Badge>
+                          )}
+                          {search.criteria.city && (
+                            <Badge variant="outline" className="text-xs">
+                              {search.criteria.city}
+                            </Badge>
+                          )}
+                          {search.criteria.maxResults && (
+                            <Badge variant="secondary" className="text-xs">
+                              Max: {search.criteria.maxResults}
+                            </Badge>
+                          )}
+                          {/* Show platform for website source */}
+                          {source === "website" && search.criteria.platform && (
+                            <Badge variant="secondary" className="text-xs">
+                              {search.criteria.platform}
+                            </Badge>
+                          )}
+                          {/* Show online presence for client source */}
+                          {source === "client" && search.criteria.onlinePresence && (
+                            <Badge variant="secondary" className="text-xs">
+                              {getOnlinePresenceLabel(search.criteria.onlinePresence)}
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => onLoadSearch(search)}
+                        >
+                          Load
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8"
+                          onClick={() => confirmDelete(search.id)}
+                          disabled={deletingId === search.id}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  </Card>
+                </CarouselItem>
+              ))}
+            </CarouselContent>
+            {savedSearches.length > 1 && (
+              <div className="flex mt-4 w-full">
+                <CarouselPrevious className="relative left-0 top-0 translate-x-0 translate-y-0 flex-1 mr-1" />
+                <CarouselNext className="relative right-0 top-0 translate-x-0 translate-y-0 flex-1 ml-1" />
               </div>
-            </Card>
-          ))}
+            )}
+          </Carousel>
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">No saved searches yet</p>
+        <p className="text-sm text-muted-foreground pt-4">No saved searches yet</p>
       )}
 
       <ConfirmDialog

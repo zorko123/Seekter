@@ -60,18 +60,18 @@ export const LogoCloud = () => {
             <div className="group relative m-auto max-w-6xl px-6">
                 <div className="flex flex-col items-center md:flex-row">
                     <div className="inline md:max-w-44 md:border-r md:pr-6">
-                        <p className="text-end text-sm">Works with the tools you already use</p>
+                        <p className="text-end text-sm">No workflow changes needed</p>
                     </div>
-                    <div className="relative py-6 md:w-[calc(100%-11rem)]">
+                    <div className="relative py-4 md:w-[calc(100%-11rem)]">
                         <InfiniteSlider
                             speedOnHover={20}
                             speed={40}
                             gap={112}>
                             {logos.map((logo, index) => (
-                                <div key={index} className={`flex items-center justify-center shrink-0 ${logoColor}`} style={{ width: '120px', height: '32px' }}>
+                                <div key={index} className={`flex items-center justify-center shrink-0 ${logoColor}`} style={{ width: '100px', height: '24px' }}>
                                     {logo.svg ? (
                                         <div 
-                                            className="flex items-center justify-center h-8 w-full"
+                                            className="flex items-center justify-center h-6 w-full opacity-80"
                                             style={{ color: 'currentColor' }}
                                             dangerouslySetInnerHTML={{ __html: logo.svg }}
                                         />

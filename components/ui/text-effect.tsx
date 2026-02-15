@@ -30,6 +30,8 @@ export type TextEffectProps = {
   speedReveal?: number;
   speedSegment?: number;
   trigger?: boolean;
+  /** When true, animation runs when element scrolls into view (for section headings) */
+  triggerOnView?: boolean;
   onAnimationComplete?: () => void;
   onAnimationStart?: () => void;
   segmentWrapperClassName?: string;
@@ -217,6 +219,7 @@ export function TextEffect({
   speedReveal = 1,
   speedSegment = 1,
   trigger = true,
+  triggerOnView = false,
   onAnimationComplete,
   onAnimationStart,
   segmentWrapperClassName,
@@ -264,12 +267,16 @@ export function TextEffect({
     }),
   };
 
+  const viewport = triggerOnView ? { once: true, margin: '-40px 0px -40px 0px', amount: 0.2 } : undefined;
+
   return (
     <AnimatePresence mode='popLayout'>
       {trigger && (
         <MotionTag
           initial='hidden'
-          animate='visible'
+          animate={triggerOnView ? undefined : 'visible'}
+          whileInView={triggerOnView ? 'visible' : undefined}
+          viewport={viewport}
           exit='exit'
           variants={computedVariants.container}
           className={className}

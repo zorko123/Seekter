@@ -1,7 +1,8 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
-import { Search, Save, Tag, Copy, ExternalLink, CheckSquare, Square, Trash2, Sparkles, CheckCircle2, AlertCircle } from "lucide-react"
+import { useState, useEffect, useRef, Suspense } from "react"
+import { useSearchParams } from "next/navigation"
+import { Search, Save, Tag, Copy, ExternalLink, CheckSquare, Square, Trash2, Sparkles, CheckCircle2, Loader2, Info, AlertCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -41,13 +42,19 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { LeadDetailDrawer } from "@/components/app/LeadDetailDrawer"
 import { SavedSearches } from "@/components/app/SavedSearches"
 import { SearchableSelect } from "@/components/app/SearchableSelect"
+import { Pagination } from "@/components/app/Pagination"
 import { ConfirmDialog } from "@/components/app/ConfirmDialog"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { searchWebsites } from "@/lib/api/search"
 import { updateLead, bulkUpdateLeads, bulkDeleteLeads } from "@/lib/api/leads"
-import { saveSearchResults, saveResultAsLead } from "@/lib/api/search-results"
+import { saveResultAsLead } from "@/lib/api/search-results"
 import { generateAiInsight, bulkGenerateAiInsights } from "@/lib/api/ai-insights"
+import { getSubscriptionStatus } from "@/lib/api/subscription"
 import { useSettings, useSearchResults } from "@/lib/swr/hooks"
 import { showToast } from "@/lib/utils/toast"
+import { toast } from "sonner"
+import Link from "next/link"
+import { createNotification } from "@/lib/api/notifications"
 import type { WebsiteLead, Platform, SavedSearch, SearchCriteria, LeadStatus } from "@/lib/seekter/types"
 
 // Platform options for no-code/low-code tools
@@ -82,7 +89,9 @@ const platformOptions = [
 ]
 
 
-export default function FindWebsitesPage() {
+function FindWebsitesContent() {
+  const searchParams = useSearchParams()
+  
   // Use SWR for settings and search results - cached and deduplicated
   const { settings } = useSettings()
   const { results: swrResults, isLoading: isLoadingResults, mutate: mutateResults } = useSearchResults("find-websites")
@@ -94,8 +103,20 @@ export default function FindWebsitesPage() {
   const settingsInitializedRef = useRef(false)
   
   const [niche, setNiche] = useState("")
+  
+  // Read niche from URL query parameter
+  useEffect(() => {
+    const nicheParam = searchParams.get("niche")
+    if (nicheParam) {
+      setNiche(decodeURIComponent(nicheParam))
+    }
+  }, [searchParams])
   const [city, setCity] = useState("")
-  const [maxResults, setMaxResults] = useState(20)
+  // Initialize from settings if available (SWR cache), otherwise will be set when settings load
+  const [maxResults, setMaxResults] = useState<number>(() => {
+    return settings?.defaultMaxResults || 10
+  })
+  const [maxAllowedResults, setMaxAllowedResults] = useState<number | null>(null)
   const [platform, setPlatform] = useState<Platform | "all">("all")
   const [isSearching, setIsSearching] = useState(false)
   const [results, setResults] = useState<WebsiteLead[]>([])
@@ -110,15 +131,49 @@ export default function FindWebsitesPage() {
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
   
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1)
+  const [rowsPerPage, setRowsPerPage] = useState(10)
+  
+  // Load subscription limits and type
+  const [subscriptionType, setSubscriptionType] = useState<string | null>(null)
+  const [isAdmin, setIsAdmin] = useState(false)
+  useEffect(() => {
+    const loadLimits = async () => {
+      try {
+        const subscriptionData = await getSubscriptionStatus()
+        const websiteMax = subscriptionData.limits.websiteMaxLeadsPerScan
+        const maxAllowed = websiteMax === null || websiteMax === Infinity ? null : websiteMax
+        setMaxAllowedResults(maxAllowed)
+        setSubscriptionType(subscriptionData.subscription.type)
+        setIsAdmin(subscriptionData.subscription.isAdmin || false)
+        // Don't set maxResults here - let settings initialization handle it
+      } catch (error) {
+        console.error("Failed to load subscription limits:", error)
+      }
+    }
+    loadLimits()
+  }, [])
+  
   // Update settings only once when first loaded
   useEffect(() => {
-    if (settings && !settingsInitializedRef.current) {
+    if (settings && !settingsInitializedRef.current && subscriptionType !== null) {
       settingsInitializedRef.current = true
-      const cappedValue = Math.min(20, settings.defaultMaxResults)
-      defaultMaxResultsRef.current = cappedValue
-      setMaxResults(cappedValue)
+      if (isAdmin) {
+        // Admin: use saved value or default to 20
+        const savedValue = settings.defaultMaxResults || 20
+        defaultMaxResultsRef.current = savedValue
+        setMaxResults(savedValue)
+      } else {
+        // All plans: use saved value from settings, capped to plan limit
+        const maxAllowed = maxAllowedResults || 20
+        const savedValue = settings.defaultMaxResults || maxAllowed
+        const cappedValue = Math.min(maxAllowed, Math.max(1, savedValue))
+        defaultMaxResultsRef.current = cappedValue
+        setMaxResults(cappedValue)
+      }
     }
-  }, [settings])
+  }, [settings, maxAllowedResults, subscriptionType, isAdmin])
 
   // Sync results with SWR cache (updates when cache is revalidated)
   useEffect(() => {
@@ -142,35 +197,82 @@ export default function FindWebsitesPage() {
   const handleSearch = async () => {
     setIsSearching(true)
     setSelectedResults(new Set())
+    
+    // Show loading notification
+    const loadingToast = toast.loading("Please wait, searching for leads...", {
+      duration: Infinity,
+    })
+    
     try {
+      // Enforce plan-based max results
+      const maxAllowed = maxAllowedResults || 20
+      const finalMaxResults = Math.min(maxAllowed, maxResults)
+      
       const criteria: SearchCriteria = {
         niche: niche || undefined,
         city: city || undefined,
-        maxResults: Math.min(20, maxResults),
+        maxResults: finalMaxResults,
         platform: platform !== "all" ? platform : undefined,
       }
-      // Search for websites
-      const searchResults = await searchWebsites(criteria)
-      
-      // Save results to Supabase
-      const savedResults = await saveSearchResults(searchResults, "find-websites")
+      // Search for websites (API now handles saving and duplicate filtering)
+      const { results: savedResults, duplicateCount = 0 } = await searchWebsites(criteria)
       setResults(savedResults as WebsiteLead[])
-      
-      // Count duplicates
-      const duplicateCount = savedResults.filter(lead => lead.tags?.includes("duplicate")).length
-      const newCount = savedResults.length - duplicateCount
       
       // Update SWR cache
       mutateResults()
       
-      if (duplicateCount > 0) {
-        showToast(`Found ${newCount} new businesses, ${duplicateCount} duplicates filtered`, "success")
-      } else {
-        showToast(`Found ${savedResults.length} businesses`, "success")
+      // Dismiss loading toast
+      toast.dismiss(loadingToast)
+      
+      const newCount = savedResults.length
+      
+      // Create notification for completed search
+      if (newCount > 0) {
+        try {
+          await createNotification({
+            type: "lead",
+            title: `${newCount} lead${newCount === 1 ? "" : "s"} found`,
+            description: duplicateCount > 0
+              ? `Found ${newCount} new business${newCount === 1 ? "" : "es"} with ${duplicateCount} duplicate${duplicateCount === 1 ? "" : "s"} filtered. View them in the results table below.`
+              : `Found ${newCount} new business${newCount === 1 ? "" : "es"}. View them in the results table below.`,
+          })
+        } catch (error) {
+          console.error("Failed to create notification:", error)
+        }
       }
-    } catch (error) {
+      
+      if (duplicateCount > 0) {
+        showToast(`Found ${newCount} businesses, ${duplicateCount} duplicates filtered`, "success")
+      } else {
+        showToast(`Found ${newCount} businesses`, "success")
+      }
+    } catch (error: any) {
+      toast.dismiss(loadingToast)
       console.error("Search failed:", error)
-      showToast("Failed to search websites. Please try again.", "error")
+
+      if (error?.isNoLeadsFound || error?.name === "NoLeadsFoundError" || error?.message?.includes("No leads found")) {
+        toast.error(
+          <div className="flex flex-col gap-2">
+            <p>{error.message || "No leads found. All results were filtered or rejected."}</p>
+            <Link href="/lead-navigation" className="text-sm underline font-medium hover:text-primary">
+              Navigate to Lead Navigation →
+            </Link>
+          </div>,
+          { duration: 8000 }
+        )
+      } else if (error?.upgradeRequired) {
+        toast.error(
+          <div className="flex flex-col gap-2">
+            <p>{error.message || "You've used all your website scans for this month. Upgrade your plan for more usage."}</p>
+            <Link href="/pricing" className="text-sm underline font-medium hover:text-primary">
+              Upgrade plan →
+            </Link>
+          </div>,
+          { duration: 8000 }
+        )
+      } else {
+        showToast(error?.message || "Failed to search websites. Please try again.", "error")
+      }
     } finally {
       setIsSearching(false)
       setMaxResults(defaultMaxResultsRef.current)
@@ -198,13 +300,24 @@ export default function FindWebsitesPage() {
 
   const handleGenerateInsight = async (leadId: string) => {
     setGeneratingInsightFor(leadId)
+    const loadingToast = toast.loading("Please wait, generating AI insight...", { id: "ai-insight-single" })
     try {
       await generateAiInsight(leadId)
+      toast.dismiss(loadingToast)
       showToast("AI insight generated successfully", "success")
     } catch (error: any) {
+      toast.dismiss(loadingToast)
       console.error("Failed to generate insight:", error)
       if (error.code === "INSIGHT_EXISTS") {
         showToast("An insight already exists for this lead", "info")
+      } else if (error?.upgradeRequired) {
+        toast.error(
+          <div className="flex flex-col gap-2">
+            <p>{error.message || "You've used all your AI insights for this month. Upgrade your plan for more usage."}</p>
+            <Link href="/pricing" className="text-sm underline font-medium hover:text-primary">Upgrade plan →</Link>
+          </div>,
+          { duration: 8000 }
+        )
       } else {
         showToast(error.message || "Failed to generate insight. Please try again.", "error")
       }
@@ -217,7 +330,8 @@ export default function FindWebsitesPage() {
     setNiche(search.criteria.niche || "")
     setCity(search.criteria.city || "")
     const loadedMaxResults = search.criteria.maxResults || defaultMaxResultsRef.current
-    setMaxResults(Math.min(20, loadedMaxResults))
+    const maxAllowed = maxAllowedResults || 20
+    setMaxResults(Math.min(maxAllowed, loadedMaxResults))
     setPlatform((search.criteria.platform as Platform) || "all")
   }
 
@@ -321,13 +435,26 @@ export default function FindWebsitesPage() {
   }
 
   const handleBulkGenerateInsights = async (leadIds: string[]) => {
+    const loadingToast = toast.loading("Please wait, generating AI insights...", { id: "ai-insight-bulk" })
     try {
       const { count } = await bulkGenerateAiInsights(leadIds)
+      toast.dismiss(loadingToast)
       showToast(`Generated ${count} AI insight(s)`, "success")
       setSelectedResults(new Set())
     } catch (error: any) {
+      toast.dismiss(loadingToast)
       console.error("Failed to generate insights:", error)
-      showToast(error.message || "Failed to generate insights. Please try again.", "error")
+      if (error?.upgradeRequired) {
+        toast.error(
+          <div className="flex flex-col gap-2">
+            <p>{error.message || "You've used all your AI insights for this month. Upgrade your plan for more usage."}</p>
+            <Link href="/pricing" className="text-sm underline font-medium hover:text-primary">Upgrade plan →</Link>
+          </div>,
+          { duration: 8000 }
+        )
+      } else {
+        showToast(error.message || "Failed to generate insights. Please try again.", "error")
+      }
     }
   }
 
@@ -419,7 +546,25 @@ export default function FindWebsitesPage() {
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>
-            <CardTitle>Search Criteria</CardTitle>
+            <div className="flex items-center gap-2">
+              <CardTitle>Search Criteria</CardTitle>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex cursor-help text-primary hover:text-primary/90" aria-label="Search tips">
+                    <Info className="h-4 w-4 shrink-0" />
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" align="start" className="max-w-sm space-y-2 !py-3 !px-3">
+                  <p className="font-semibold">How to get the best results</p>
+                  <ul className="list-inside list-disc space-y-1.5 text-xs">
+                    <li><strong>Niche / Industry</strong><br />Choose a clear, specific niche to avoid irrelevant results and empty scans.</li>
+                    <li><strong>City / Location</strong><br />Enter a precise location for more accurate, targeted leads.</li>
+                    <li><strong>Max Results</strong><br />The number of leads per scan depends on your plan.</li>
+                    <li><strong>Platform / CMS</strong><br />Select &quot;Any&quot; to get the most leads. Choosing a specific platform will return fewer results and is best for pro users targeting a specific tech setup.</li>
+                  </ul>
+                </TooltipContent>
+              </Tooltip>
+            </div>
             <CardDescription>
               Find businesses by niche, location, and platform
             </CardDescription>
@@ -452,13 +597,28 @@ export default function FindWebsitesPage() {
                   id="max-results"
                   type="number"
                   min="1"
-                  max="20"
+                  max={isAdmin ? undefined : (maxAllowedResults || 20)}
                   value={maxResults}
                   onChange={(e) => {
                     const value = Number(e.target.value)
-                    setMaxResults(Math.min(20, Math.max(1, value)))
+                    if (isAdmin) {
+                      // Admin: no limit
+                      setMaxResults(Math.max(1, value))
+                    } else if (subscriptionType === "starter") {
+                      // Starter: max 10
+                      setMaxResults(Math.min(10, Math.max(1, value)))
+                    } else if (subscriptionType === "growth" || subscriptionType === "business") {
+                      // Growth/Business: 1-15
+                      const maxAllowed = maxAllowedResults || 15
+                      setMaxResults(Math.min(maxAllowed, Math.max(1, value)))
+                    } else {
+                      // Trial or other: use maxAllowed
+                      const maxAllowed = maxAllowedResults || 20
+                      setMaxResults(Math.min(maxAllowed, Math.max(1, value)))
+                    }
                   }}
                   className="w-full"
+                  disabled={!isAdmin && !maxAllowedResults}
                 />
               </div>
               <div className="space-y-2 sm:col-span-1">
@@ -476,8 +636,17 @@ export default function FindWebsitesPage() {
               </div>
             </div>
             <Button onClick={handleSearch} disabled={isSearching} className="w-full">
-              <Search className="mr-2 h-4 w-4" />
-              {isSearching ? "Searching..." : "Search"}
+              {isSearching ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Searching...
+                </>
+              ) : (
+                <>
+                  <Search className="mr-2 h-4 w-4" />
+                  Search
+                </>
+              )}
             </Button>
           </CardContent>
         </Card>
@@ -512,7 +681,15 @@ export default function FindWebsitesPage() {
         </Card>
       )}
 
-      {!isSearching && !isLoadingResults && results.length > 0 && (
+      {!isSearching && !isLoadingResults && results.length > 0 && (() => {
+        // Pagination calculations
+        const totalResults = results.length
+        const totalPages = Math.ceil(totalResults / rowsPerPage)
+        const startIndex = (currentPage - 1) * rowsPerPage
+        const endIndex = startIndex + rowsPerPage
+        const paginatedResults = results.slice(startIndex, endIndex)
+        
+        return (
         <Card className="flex flex-col overflow-hidden">
           <CardHeader className="flex-shrink-0">
             <div className="flex items-center justify-between">
@@ -589,10 +766,10 @@ export default function FindWebsitesPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {results.map((lead) => (
+                  {paginatedResults.map((lead) => (
                     <TableRow
                       key={lead.id}
-                      className={`cursor-pointer ${lead.tags?.includes("duplicate") ? "opacity-60 bg-muted/30" : ""}`}
+                      className="cursor-pointer"
                       onClick={() => handleLeadClick(lead)}
                     >
                       <TableCell onClick={(e) => e.stopPropagation()}>
@@ -624,16 +801,33 @@ export default function FindWebsitesPage() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <a
-                          href={lead.websiteUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex items-center gap-1 text-primary hover:underline"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {lead.websiteUrl.length > 30 ? lead.websiteUrl.substring(0, 30) + "..." : lead.websiteUrl}
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
+                        {(() => {
+                          const cleanUrl = (url: string): string => {
+                            try {
+                              const urlObj = new URL(url)
+                              return `${urlObj.protocol}//${urlObj.hostname}`
+                            } catch {
+                              const match = url.match(/https?:\/\/([^\/]+)/)
+                              if (match) {
+                                return `${url.startsWith('https') ? 'https' : 'http'}://${match[1]}`
+                              }
+                              return url
+                            }
+                          }
+                          const cleanedUrl = cleanUrl(lead.websiteUrl)
+                          return (
+                            <a
+                              href={cleanedUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-center gap-1 text-primary hover:underline"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {cleanedUrl.length > 30 ? cleanedUrl.substring(0, 30) + "..." : cleanedUrl}
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )
+                        })()}
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline">{lead.platform}</Badge>
@@ -722,10 +916,9 @@ export default function FindWebsitesPage() {
                           <DropdownMenuContent align="end">
                             <DropdownMenuItem 
                               onClick={() => handleSaveLead(lead.id)}
-                              disabled={lead.tags?.includes("duplicate")}
                             >
                               <Save className="mr-2 h-4 w-4" />
-                              {lead.tags?.includes("duplicate") ? "Duplicate (Cannot Save)" : "Save Lead"}
+                              Save Lead
                             </DropdownMenuItem>
                             <DropdownMenuItem 
                               onClick={() => handleGenerateInsight(lead.id)}
@@ -752,8 +945,24 @@ export default function FindWebsitesPage() {
               </Table>
             </div>
           </CardContent>
+          {totalResults > 10 && (
+            <div className="border-t px-6 py-4">
+              <Pagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalItems={totalResults}
+                itemsPerPage={rowsPerPage}
+                onPageChange={setCurrentPage}
+                onItemsPerPageChange={(newRowsPerPage) => {
+                  setRowsPerPage(newRowsPerPage)
+                  setCurrentPage(1)
+                }}
+              />
+            </div>
+          )}
         </Card>
-      )}
+        )
+      })()}
 
 
       <LeadDetailDrawer
@@ -850,5 +1059,13 @@ export default function FindWebsitesPage() {
         isLoading={isDeleting}
       />
     </div>
+  )
+}
+
+export default function FindWebsitesPage() {
+  return (
+    <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+      <FindWebsitesContent />
+    </Suspense>
   )
 }

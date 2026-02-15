@@ -10,3 +10,4 @@ alwaysApply: true
 – Keep UI components inside /components/ui or /components/app.
 - Build everyting responsive and usable on small devices
 - For backend use Supabase mcp, and only use supabase project id gyxrimynoaffemanewdj , dont use other supabase projects!
+- Its 2026 currently, not 2024 year
