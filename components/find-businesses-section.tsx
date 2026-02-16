@@ -64,16 +64,18 @@ export default function FindBusinessesSection() {
       <ScrollReveal className="mx-auto max-w-6xl px-6">
         <div className="grid gap-12 lg:grid-cols-2 lg:gap-16">
           <div>
-            <TextEffect
-              as="h2"
-              per="word"
-              preset="fade-in-blur"
-              triggerOnView
-              speedSegment={0.4}
-              className="text-balance text-3xl font-semibold md:text-4xl"
-            >
-              Find Businesses by Niche, Location, and Platform
-            </TextEffect>
+            <div className="mx-auto max-w-5xl text-center lg:mx-0 lg:max-w-none lg:text-left">
+              <TextEffect
+                as="h2"
+                per="word"
+                preset="fade-in-blur"
+                triggerOnView
+                speedSegment={0.4}
+                className="text-balance text-3xl font-semibold md:text-4xl"
+              >
+                Find Businesses by Niche, Location, and Platform
+              </TextEffect>
+            </div>
             <Accordion
               type="single"
               collapsible

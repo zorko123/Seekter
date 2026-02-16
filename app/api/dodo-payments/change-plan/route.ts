@@ -104,7 +104,7 @@ export async function POST(request: NextRequest) {
       const isTestMode = isDodoTestMode()
       const baseUrl = isTestMode 
         ? "https://test.dodopayments.com" 
-        : "https://dodopayments.com"
+        : "https://live.dodopayments.com"
 
       // For upgrades (immediate charge), prevent plan change if payment fails
       const isImmediateCharge = planUpgrade || billingUpgrade || (profile.subscription_type === planId && profile.billing_interval === "monthly" && interval === "yearly")

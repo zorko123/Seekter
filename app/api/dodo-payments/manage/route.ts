@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
       const isTestMode = isDodoTestMode()
       const baseUrl = isTestMode 
         ? "https://test.dodopayments.com" 
-        : "https://dodopayments.com"
+        : "https://live.dodopayments.com"
 
       // Get return URL for customer portal (redirects back after payment method update)
       const appBaseUrl = process.env.NEXT_PUBLIC_APP_URL || 

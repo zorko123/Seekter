@@ -1065,10 +1065,10 @@ export async function POST(request: NextRequest) {
                 
                 const isTestMode = isDodoTestMode()
                 const apiBaseUrl = isTestMode 
-                  ? "https://api-test.dodopayments.com" 
-                  : "https://api.dodopayments.com"
+                  ? "https://test.dodopayments.com" 
+                  : "https://live.dodopayments.com"
                 
-                const discountResponse = await fetch(`${apiBaseUrl}/v1/discounts/${discountId}`, {
+                const discountResponse = await fetch(`${apiBaseUrl}/discounts/${discountId}`, {
                   headers: {
                     'Authorization': `Bearer ${process.env.DODO_PAYMENTS_API_KEY}`,
                     'Content-Type': 'application/json',

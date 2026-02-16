@@ -24,7 +24,7 @@ export const metadata: Metadata = {
     template: "%s | Seekter",
   },
   description:
-    "Find high-intent leads: discover businesses with websites ready for redesign or migration, and businesses without websites. AI insights, outreach tracker, and lead scoring. Start finding clients today.",
+    "Find high-intent clients by niche and location, score leads with AI, track outreach, and unlock new ways to monetize demand.",
   keywords: [
     "lead generation",
     "find clients",
@@ -45,7 +45,7 @@ export const metadata: Metadata = {
     siteName: "Seekter",
     title: "Seekter - Lead Discovery & Opportunity Intelligence",
     description:
-      "Find high-intent leads: discover businesses with websites ready for redesign or migration, and businesses without websites. AI insights and outreach tracker.",
+      "Find high-intent clients by niche and location, score leads with AI, track outreach, and unlock new ways to monetize demand.",
     images: [
       {
         url: "/seekter-og.webp",
@@ -59,7 +59,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Seekter - Lead Discovery & Opportunity Intelligence",
     description:
-      "Find high-intent leads: discover businesses with websites or without. AI insights and outreach tracker.",
+      "Find high-intent clients by niche and location, score leads with AI, track outreach, and unlock new ways to monetize demand.",
     images: ["/seekter-og.webp"],
   },
   robots: {
