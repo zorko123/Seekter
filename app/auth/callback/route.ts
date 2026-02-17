@@ -1,21 +1,34 @@
 import { createServerClient } from "@/lib/supabase/server"
 import { NextResponse } from "next/server"
-import { cookies } from "next/headers"
 import { hasActiveSubscription } from "@/lib/subscription/has-active-subscription"
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url)
   const code = requestUrl.searchParams.get("code")
+  const type = requestUrl.searchParams.get("type") // recovery | email_change | signup | magiclink
   const origin = requestUrl.origin
 
   if (code) {
-    const cookieStore = await cookies()
     const supabase = await createServerClient()
     await supabase.auth.exchangeCodeForSession(code)
   }
 
-  // Check subscription status server-side and redirect directly
-  // This avoids the client-side redirect loop through check-subscription
+  // After password recovery, user must set a new password on /reset-password
+  if (type === "recovery") {
+    return NextResponse.redirect(`${origin}/reset-password`)
+  }
+
+  // After email change confirmation, send to settings
+  if (type === "email_change") {
+    return NextResponse.redirect(`${origin}/settings?email_changed=1`)
+  }
+
+  // After signup email confirmation: send to sign-in with success param (they may already have session)
+  if (type === "signup") {
+    return NextResponse.redirect(`${origin}/sign-in?confirmed=1`)
+  }
+
+  // Magic link / other: check subscription and redirect into app
   try {
     const supabase = await createServerClient()
     const {
@@ -30,13 +43,11 @@ export async function GET(request: Request) {
         return NextResponse.redirect(`${origin}/pricing`)
       }
     } else {
-      // If no user, redirect to sign-in
       return NextResponse.redirect(`${origin}/sign-in`)
     }
   } catch (error) {
     console.error("Error checking subscription in auth callback:", error)
-    // On error, redirect to pricing (safe default)
-    return NextResponse.redirect(`${origin}/pricing`)
+    return NextResponse.redirect(`${origin}/sign-in`)
   }
 }
 

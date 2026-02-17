@@ -552,6 +552,7 @@ export default function AdminUsersPage() {
                   <TableHead>Subscription</TableHead>
                   <TableHead>Package</TableHead>
                   <TableHead>Created</TableHead>
+                  <TableHead>Last sign in</TableHead>
                   <TableHead>Actions</TableHead>
                 </TableRow>
               </TableHeader>
@@ -664,6 +665,18 @@ export default function AdminUsersPage() {
                       <TableCell className="capitalize">{userItem.subscription || "trial"}</TableCell>
                       <TableCell>{getPackageBadge(userItem.package)}</TableCell>
                       <TableCell>{new Date(userItem.createdAt).toLocaleDateString()}</TableCell>
+                      <TableCell className="text-muted-foreground whitespace-nowrap">
+                        {userItem.lastSignInAt
+                          ? (() => {
+                              const d = new Date(userItem.lastSignInAt)
+                              const day = d.getDate()
+                              const month = d.toLocaleString("en-GB", { month: "short" })
+                              const year = d.getFullYear()
+                              const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false })
+                              return `${day} ${month}, ${year} ${time}`
+                            })()
+                          : "—"}
+                      </TableCell>
                       <TableCell>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>

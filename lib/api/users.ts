@@ -6,6 +6,7 @@ export interface User {
   name: string | null
   isAdmin: boolean
   createdAt: string
+  lastSignInAt?: string | null
   subscription?: string // "trial", "monthly", or "yearly"
   package?: string // "starter", "growth", "business", or "Basic"
   status?: "active" | "on_hold" | "cancelled" | "expired" | "pending" | "inactive" | "invited" | "suspended"

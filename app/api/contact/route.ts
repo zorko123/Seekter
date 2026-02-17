@@ -1,8 +1,17 @@
 import { NextResponse } from 'next/server'
+import { verifyTurnstileToken } from '@/lib/turnstile'
 
 export async function POST(req: Request) {
   try {
-    const { name, email, topic, message } = await req.json()
+    const { name, email, topic, message, captchaToken } = await req.json()
+
+    const valid = await verifyTurnstileToken(captchaToken)
+    if (!valid) {
+      return NextResponse.json(
+        { error: 'CAPTCHA verification failed. Please try again.' },
+        { status: 400 }
+      )
+    }
 
     if (!name?.trim() || !email?.trim() || !message?.trim()) {
       return NextResponse.json(

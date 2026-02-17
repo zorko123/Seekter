@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, Suspense } from "react"
-import { useRouter, useSearchParams } from "next/navigation"
+import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -12,7 +12,6 @@ import { supabase } from "@/lib/supabase/client"
 
 function ResetPasswordContent() {
   const router = useRouter()
-  const searchParams = useSearchParams()
   const [password, setPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
@@ -20,13 +19,20 @@ function ResetPasswordContent() {
   const [isLoading, setIsLoading] = useState(false)
 
   useEffect(() => {
-    // Check if we have the required hash/token from the email link
-    const hash = searchParams.get("hash")
-    if (!hash) {
-      showToast("Invalid reset link", "error")
-      router.push("/forgot-password")
-    }
-  }, [searchParams, router])
+    // Supabase sends recovery either via auth/callback?code=...&type=recovery (we redirect here with session)
+    // or /reset-password#access_token=...&type=recovery (client recovers session from hash).
+    // If user opened /reset-password directly with no session, send to forgot-password.
+    let cancelled = false
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (cancelled) return
+      const hasHash = typeof window !== "undefined" && window.location.hash?.includes("type=recovery")
+      if (!session && !hasHash) {
+        showToast("Invalid or expired reset link", "error")
+        router.push("/forgot-password")
+      }
+    })
+    return () => { cancelled = true }
+  }, [router])
 
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault()

@@ -5,12 +5,19 @@ import { useRouter } from "next/navigation"
 import { supabase } from "@/lib/supabase/client"
 import type { User } from "@supabase/supabase-js"
 
+/** On local dev we never send captcha to Supabase so auth works with CAPTCHA disabled locally. */
+function isLocalDev(): boolean {
+  if (typeof window === "undefined") return false
+  const h = window.location.hostname
+  return h === "localhost" || h === "127.0.0.1"
+}
+
 interface AuthContextType {
   user: User | null
   loading: boolean
-  signIn: (email: string, password: string, redirectTo?: string) => Promise<void>
-  signUp: (email: string, password: string, name?: string) => Promise<void>
-  signInWithMagicLink: (email: string) => Promise<void>
+  signIn: (email: string, password: string, redirectTo?: string, captchaToken?: string) => Promise<void>
+  signUp: (email: string, password: string, name?: string, captchaToken?: string) => Promise<void>
+  signInWithMagicLink: (email: string, captchaToken?: string) => Promise<void>
   signOut: () => Promise<void>
 }
 
@@ -39,10 +46,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => subscription.unsubscribe()
   }, [])
 
-  const signIn = async (email: string, password: string, redirectTo: string = "/pricing") => {
+  const signIn = async (email: string, password: string, redirectTo: string = "/pricing", captchaToken?: string) => {
+    const token = isLocalDev() ? undefined : captchaToken
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
+      options: token ? { captchaToken: token } : undefined,
     })
     if (error) throw error
     
@@ -78,15 +87,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const signUp = async (email: string, password: string, name?: string) => {
+  const signUp = async (email: string, password: string, name?: string, captchaToken?: string) => {
+    const token = isLocalDev() ? undefined : captchaToken
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
-        emailRedirectTo: `${window.location.origin}/auth/callback`,
+        emailRedirectTo: `${window.location.origin}/auth/email-confirmed`,
         data: {
           name: name || null,
         },
+        ...(token && { captchaToken: token }),
       },
     })
     if (error) throw error
@@ -121,11 +132,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // User will need to sign in manually
   }
 
-  const signInWithMagicLink = async (email: string) => {
+  const signInWithMagicLink = async (email: string, captchaToken?: string) => {
+    const token = isLocalDev() ? undefined : captchaToken
     const { error } = await supabase.auth.signInWithOtp({
       email,
       options: {
         emailRedirectTo: `${window.location.origin}/auth/callback`,
+        ...(token && { captchaToken: token }),
       },
     })
     if (error) throw error

@@ -1,12 +1,13 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Turnstile, useShowTurnstile, type TurnstileRefInstance } from '@/components/ui/turnstile'
 import {
   Select,
   SelectContent,
@@ -31,12 +32,19 @@ export default function AffiliateForm() {
   const [error, setError] = useState<string | null>(null)
   const [primaryChannel, setPrimaryChannel] = useState<string>('')
   const [agreedTerms, setAgreedTerms] = useState(false)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const turnstileRef = useRef<TurnstileRefInstance>(null)
+  const showTurnstile = useShowTurnstile()
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setError(null)
     if (!agreedTerms) {
       setError('You must agree to the Affiliate Terms and Conditions.')
+      return
+    }
+    if (showTurnstile && !captchaToken) {
+      setError('Please complete the verification below.')
       return
     }
     setLoading(true)
@@ -59,11 +67,14 @@ export default function AffiliateForm() {
         marketing_approach: formData.get('marketing_approach') || '',
         commission_payout_percent: formData.get('commission_payout_percent') || '',
         agreed_terms: agreedTerms,
+        captchaToken,
       }),
     })
 
     const data = await res.json().catch(() => ({}))
     setLoading(false)
+    turnstileRef.current?.reset()
+    setCaptchaToken(null)
 
     if (res.ok) {
       setSuccess(true)
@@ -250,6 +261,13 @@ export default function AffiliateForm() {
         </div>
       </div>
 
+      {showTurnstile && (
+        <Turnstile
+          ref={turnstileRef}
+          onVerify={setCaptchaToken}
+          onExpire={() => setCaptchaToken(null)}
+        />
+      )}
       {error && (
         <p className="text-destructive text-sm">{error}</p>
       )}

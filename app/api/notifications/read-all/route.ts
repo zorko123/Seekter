@@ -11,15 +11,32 @@ export async function PATCH(request: NextRequest) {
     const adminClient = createAdminClient()
     const userIsAdmin = await isAdmin(userId, serverClient)
 
+    let accountCreatedAt: string | null = null
+    if (!userIsAdmin) {
+      const { data: profile } = await serverClient
+        .from("user_profiles")
+        .select("created_at")
+        .eq("user_id", userId)
+        .single()
+      if (profile?.created_at) accountCreatedAt = new Date(profile.created_at).toISOString()
+    }
+
     const { data: userTickets } = await serverClient
       .from("tickets")
       .select("id")
       .eq("user_id", userId)
     const ticketIds = userTickets?.map((t: any) => t.id) || []
 
+    const systemQuery = adminClient.from("notifications").select("id, user_id").eq("type", "system").is("ticket_id", null)
+    const monetizationQuery = adminClient.from("notifications").select("id, user_id").eq("type", "monetization").is("ticket_id", null)
+    if (accountCreatedAt) {
+      systemQuery.gte("created_at", accountCreatedAt)
+      monetizationQuery.gte("created_at", accountCreatedAt)
+    }
+
     const queries: Promise<any>[] = [
-      Promise.resolve(adminClient.from("notifications").select("id, user_id").eq("type", "system").is("ticket_id", null)),
-      Promise.resolve(adminClient.from("notifications").select("id, user_id").eq("type", "monetization").is("ticket_id", null)),
+      Promise.resolve(systemQuery),
+      Promise.resolve(monetizationQuery),
       Promise.resolve(adminClient.from("notifications").select("id, user_id").eq("user_id", userId).in("type", ["lead", "ai_insight", "follow_up"])),
       ticketIds.length > 0
         ? Promise.resolve(adminClient.from("notifications").select("id, user_id").in("ticket_id", ticketIds))

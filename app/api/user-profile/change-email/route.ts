@@ -42,10 +42,17 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Update email - Supabase will send confirmation email automatically
-    const { error: updateError } = await supabase.auth.updateUser({
-      email: newEmail,
-    })
+    // Origin so the confirmation email redirects to our callback (then we send to /settings?email_changed=1)
+    const origin = request.headers.get("x-forwarded-host")
+      ? `${request.headers.get("x-forwarded-proto") ?? "https"}://${request.headers.get("x-forwarded-host")}`
+      : new URL(request.url).origin
+    const redirectTo = `${origin}/auth/callback`
+
+    // Update email - Supabase sends confirmation email; link must redirect to /auth/callback so we can apply session and redirect to settings
+    const { error: updateError } = await supabase.auth.updateUser(
+      { email: newEmail },
+      { emailRedirectTo: redirectTo }
+    )
 
     if (updateError) {
       console.error("Email update error:", updateError)

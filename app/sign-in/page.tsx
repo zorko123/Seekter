@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, Suspense } from "react"
+import { useState, useEffect, useRef, Suspense } from "react"
 import { useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { useAuth } from "@/contexts/AuthContext"
@@ -8,8 +8,9 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Turnstile, useShowTurnstile, type TurnstileRefInstance } from "@/components/ui/turnstile"
 import { showToast } from "@/lib/utils/toast"
-import { Loader2, Eye, EyeOff } from "lucide-react"
+import { Loader2, Eye, EyeOff, CheckCircle2 } from "lucide-react"
 
 function SignInForm() {
   const [email, setEmail] = useState("")
@@ -17,19 +18,35 @@ function SignInForm() {
   const [showPassword, setShowPassword] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [isMagicLinkLoading, setIsMagicLinkLoading] = useState(false)
-  const { signIn, signInWithMagicLink } = useAuth()
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const turnstileRef = useRef<TurnstileRefInstance>(null)
+  const showTurnstile = useShowTurnstile()
+  const { user, signIn, signInWithMagicLink } = useAuth()
   const searchParams = useSearchParams()
+
+  // After email confirmation: show message; if already logged in, send to app
+  useEffect(() => {
+    if (searchParams.get("confirmed") !== "1") return
+    showToast("Email confirmed! You can sign in below.", "success")
+    if (user) {
+      window.location.href = "/pricing"
+    }
+  }, [searchParams, user])
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsLoading(true)
     try {
       const redirectParam = searchParams.get("redirect")
-      await signIn(email, password, redirectParam || "/find-websites")
+      await signIn(email, password, redirectParam || "/find-websites", captchaToken ?? undefined)
+      turnstileRef.current?.reset()
+      setCaptchaToken(null)
       showToast("Successfully signed in!", "success")
       // Redirect happens in signIn function via window.location
     } catch (error: any) {
       showToast(error.message || "Failed to sign in", "error")
+      turnstileRef.current?.reset()
+      setCaptchaToken(null)
       setIsLoading(false)
     }
   }
@@ -42,7 +59,9 @@ function SignInForm() {
     }
     setIsMagicLinkLoading(true)
     try {
-      await signInWithMagicLink(email)
+      await signInWithMagicLink(email, captchaToken ?? undefined)
+      turnstileRef.current?.reset()
+      setCaptchaToken(null)
       showToast("Check your email for the magic link!", "success")
     } catch (error: any) {
       showToast(error.message || "Failed to send magic link", "error")
@@ -50,6 +69,8 @@ function SignInForm() {
       setIsMagicLinkLoading(false)
     }
   }
+
+  const isConfirmed = searchParams.get("confirmed") === "1"
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
@@ -61,6 +82,12 @@ function SignInForm() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          {isConfirmed && (
+            <div className="flex items-center gap-2 rounded-lg border border-green-500/30 bg-green-500/10 px-3 py-2 text-sm text-green-700 dark:text-green-400">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>Your email is confirmed. Sign in below to continue.</span>
+            </div>
+          )}
           <form onSubmit={handleSignIn} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="email">Email</Label>
@@ -109,6 +136,13 @@ function SignInForm() {
                 </button>
               </div>
             </div>
+            {showTurnstile && (
+              <Turnstile
+                ref={turnstileRef}
+                onVerify={setCaptchaToken}
+                onExpire={() => setCaptchaToken(null)}
+              />
+            )}
             <Button
               type="submit"
               className="w-full"

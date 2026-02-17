@@ -1,11 +1,12 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useRef } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Turnstile, useShowTurnstile, type TurnstileRefInstance } from "@/components/ui/turnstile"
 import { showToast } from "@/lib/utils/toast"
 import { Loader2, ArrowRight } from "lucide-react"
 import { supabase } from "@/lib/supabase/client"
@@ -14,23 +15,34 @@ export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("")
   const [isLoading, setIsLoading] = useState(false)
   const [isSuccess, setIsSuccess] = useState(false)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const turnstileRef = useRef<TurnstileRefInstance>(null)
+  const showTurnstile = useShowTurnstile()
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsLoading(true)
-    
+    const isLocal =
+      typeof window !== "undefined" &&
+      (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
+    const token = isLocal ? undefined : captchaToken
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: `${window.location.origin}/reset-password`,
+        ...(token && { captchaToken: token }),
       })
       
       if (error) throw error
       
+      turnstileRef.current?.reset()
+      setCaptchaToken(null)
       setIsSuccess(true)
       showToast("Password reset email sent! Please check your inbox.", "success")
     } catch (error: any) {
       console.error("Password reset error:", error)
       showToast(error.message || "Failed to send password reset email", "error")
+      turnstileRef.current?.reset()
+      setCaptchaToken(null)
     } finally {
       setIsLoading(false)
     }
@@ -82,6 +94,13 @@ export default function ForgotPasswordPage() {
                 disabled={isLoading}
               />
             </div>
+            {showTurnstile && (
+              <Turnstile
+                ref={turnstileRef}
+                onVerify={setCaptchaToken}
+                onExpire={() => setCaptchaToken(null)}
+              />
+            )}
             <Button
               type="submit"
               className="w-full"

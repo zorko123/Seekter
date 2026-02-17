@@ -145,6 +145,14 @@ function SettingsContent() {
   const profileInitializedRef = useRef(false)
   const successHandledRef = useRef(false)
   
+  // After email change confirmation, show success and clean URL
+  useEffect(() => {
+    if (searchParams.get("email_changed") === "1" && typeof window !== "undefined") {
+      showToast("Email updated successfully.", "success")
+      window.history.replaceState({}, "", "/settings")
+    }
+  }, [searchParams])
+
   // Force refresh subscription data when plan_changed query param is present
   useEffect(() => {
     const planChanged = searchParams.get("plan_changed")

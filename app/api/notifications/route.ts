@@ -46,14 +46,17 @@ export async function GET(request: NextRequest) {
       // Non-fatal: continue and return notifications even if cleanup fails
     }
 
-    // Check if user is admin
+    // Check if user is admin and get account creation time (so new users only see notifications created after they joined)
     const { data: profile } = await supabase
       .from("user_profiles")
-      .select("is_admin")
+      .select("is_admin, created_at")
       .eq("user_id", userId)
       .single()
 
     const isAdmin = profile?.is_admin || false
+    const accountCreatedAt = profile?.created_at
+      ? new Date(profile.created_at).toISOString()
+      : null
 
     const adminSupabase = createAdminClient()
 
@@ -87,10 +90,24 @@ export async function GET(request: NextRequest) {
       })
     }
 
-    // Regular users: system, monetization, and own lead/ai_insight/follow_up.
+    // Regular users: system, monetization (only those created on or after account creation), and own lead/ai_insight/follow_up.
+    const systemQuery = adminSupabase
+      .from("notifications")
+      .select("*")
+      .eq("type", "system")
+      .is("ticket_id", null)
+    const monetizationQuery = adminSupabase
+      .from("notifications")
+      .select("*")
+      .eq("type", "monetization")
+      .is("ticket_id", null)
+    if (accountCreatedAt) {
+      systemQuery.gte("created_at", accountCreatedAt)
+      monetizationQuery.gte("created_at", accountCreatedAt)
+    }
     const queries: Promise<any>[] = [
-      Promise.resolve(adminSupabase.from("notifications").select("*").eq("type", "system").is("ticket_id", null)),
-      Promise.resolve(adminSupabase.from("notifications").select("*").eq("type", "monetization").is("ticket_id", null)),
+      Promise.resolve(systemQuery),
+      Promise.resolve(monetizationQuery),
       Promise.resolve(
         adminSupabase
           .from("notifications")

@@ -138,6 +138,7 @@ export async function GET(request: NextRequest) {
         name: profile?.name || authUser?.user_metadata?.name || (authUser as any)?.raw_user_meta_data?.name || null,
         isAdmin: profile?.is_admin || false,
         createdAt: profile?.created_at || authUser?.created_at || new Date().toISOString(),
+        lastSignInAt: (authUser as any)?.last_sign_in_at ?? null,
         subscription: subscriptionDisplay,
         package: packageDisplay,
         status: subscriptionStatus as "active" | "on_hold" | "cancelled" | "expired" | "pending",

@@ -1,12 +1,13 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useRef } from "react"
 import Link from "next/link"
 import { useAuth } from "@/contexts/AuthContext"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Turnstile, useShowTurnstile, type TurnstileRefInstance } from "@/components/ui/turnstile"
 import { showToast } from "@/lib/utils/toast"
 import { Loader2, Eye, EyeOff } from "lucide-react"
 
@@ -18,6 +19,9 @@ export default function SignUpPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const turnstileRef = useRef<TurnstileRefInstance>(null)
+  const showTurnstile = useShowTurnstile()
   const { signUp } = useAuth()
 
   const handleSignUp = async (e: React.FormEvent) => {
@@ -31,14 +35,17 @@ export default function SignUpPage() {
     
     setIsLoading(true)
     try {
-      await signUp(email, password, name)
-      showToast("Account created successfully! Please sign in to continue.", "success")
-      // Redirect to sign-in page
+      await signUp(email, password, name, captchaToken ?? undefined)
+      turnstileRef.current?.reset()
+      setCaptchaToken(null)
+      showToast("Check your email to confirm your account, then sign in.", "success")
       setTimeout(() => {
         window.location.href = "/sign-in"
       }, 1500)
     } catch (error: any) {
       showToast(error.message || "Failed to sign up", "error")
+      turnstileRef.current?.reset()
+      setCaptchaToken(null)
       setIsLoading(false)
     }
   }
@@ -134,6 +141,13 @@ export default function SignUpPage() {
                 </button>
               </div>
             </div>
+            {showTurnstile && (
+              <Turnstile
+                ref={turnstileRef}
+                onVerify={setCaptchaToken}
+                onExpire={() => setCaptchaToken(null)}
+              />
+            )}
             <Button
               type="submit"
               className="w-full"

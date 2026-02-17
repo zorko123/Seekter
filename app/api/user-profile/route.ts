@@ -114,9 +114,18 @@ export async function PATCH(request: NextRequest) {
         createdAt: profileData.created_at,
         updatedAt: profileData.updated_at,
       }
+      await supabase.auth.updateUser({ data: { name: profileData.name ?? null } })
     } else {
       // Update existing profile
       profile = await updateUserProfile(userId, { name }, supabase)
+    }
+
+    // Keep auth user_metadata in sync so Supabase email templates can use {{ .Data.name }}
+    const { error: metaError } = await supabase.auth.updateUser({
+      data: { name: name ?? null },
+    })
+    if (metaError) {
+      console.warn("Could not sync name to auth user_metadata:", metaError.message)
     }
 
     return NextResponse.json({ profile })
