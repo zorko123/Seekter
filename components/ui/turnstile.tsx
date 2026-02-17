@@ -30,13 +30,18 @@ export interface TurnstileProps {
   onVerify: (token: string) => void
   onExpire?: () => void
   theme?: "light" | "dark" | "auto"
-  size?: "normal" | "compact"
+  size?: "normal" | "compact" | "invisible"
+  /** Only for invisible: "execute" runs in background without user interaction. */
+  execution?: "render" | "execute"
   className?: string
 }
 
-/** Cloudflare Turnstile widget. Pass token to onVerify; use ref to call reset() after submit. */
+/** Cloudflare Turnstile widget (invisible by default). Pass token to onVerify; use ref to call reset() after submit. */
 export const Turnstile = forwardRef<TurnstileRefInstance, TurnstileProps>(
-  function Turnstile({ onVerify, onExpire, theme = "auto", size = "normal", className }, ref) {
+  function Turnstile(
+    { onVerify, onExpire, theme = "auto", size = "invisible", execution = "execute", className },
+    ref
+  ) {
     const boundRef = useRef<{ reset: () => void } | null>(null)
 
     useImperativeHandle(ref, () => ({
@@ -48,7 +53,7 @@ export const Turnstile = forwardRef<TurnstileRefInstance, TurnstileProps>(
     }
 
     return (
-      <div className={className}>
+      <div className={className} aria-hidden={size === "invisible"}>
         <TurnstileWidget
           sitekey={SITE_KEY}
           onVerify={onVerify}
@@ -58,6 +63,7 @@ export const Turnstile = forwardRef<TurnstileRefInstance, TurnstileProps>(
           }}
           theme={theme}
           size={size}
+          execution={size === "invisible" ? execution : undefined}
         />
       </div>
     )
