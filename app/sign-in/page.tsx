@@ -146,10 +146,10 @@ function SignInForm() {
             <Button
               type="submit"
               className="w-full"
-              disabled={isLoading || isMagicLinkLoading}
+              disabled={isLoading || isMagicLinkLoading || (showTurnstile && !captchaToken)}
             >
               {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Sign in
+              {showTurnstile && !captchaToken ? "Verifying…" : "Sign in"}
             </Button>
           </form>
 
@@ -169,10 +169,10 @@ function SignInForm() {
             variant="outline"
             className="w-full"
             onClick={handleMagicLink}
-            disabled={isLoading || isMagicLinkLoading}
+            disabled={isLoading || isMagicLinkLoading || (showTurnstile && !captchaToken)}
           >
             {isMagicLinkLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Send magic link
+            {showTurnstile && !captchaToken ? "Verifying…" : "Send magic link"}
           </Button>
 
           <div className="text-center text-sm">

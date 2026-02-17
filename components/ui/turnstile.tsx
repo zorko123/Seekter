@@ -31,7 +31,10 @@ export interface TurnstileProps {
   onExpire?: () => void
   theme?: "light" | "dark" | "auto"
   size?: "normal" | "compact" | "invisible"
-  /** Only for invisible: "execute" runs in background without user interaction. */
+  /**
+   * "render" (default for invisible): challenge runs on widget load, token ready via onVerify.
+   * "execute": challenge runs only after calling ref.execute() – use for submit-triggered flow.
+   */
   execution?: "render" | "execute"
   className?: string
 }
@@ -39,7 +42,7 @@ export interface TurnstileProps {
 /** Cloudflare Turnstile widget (invisible by default). Pass token to onVerify; use ref to call reset() after submit. */
 export const Turnstile = forwardRef<TurnstileRefInstance, TurnstileProps>(
   function Turnstile(
-    { onVerify, onExpire, theme = "auto", size = "invisible", execution = "execute", className },
+    { onVerify, onExpire, theme = "auto", size = "invisible", execution = "render", className },
     ref
   ) {
     const boundRef = useRef<{ reset: () => void } | null>(null)
