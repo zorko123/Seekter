@@ -1,19 +1,24 @@
 import type { PlanId, BillingInterval } from "@/lib/subscription/plans"
 
+// Server-only env vars. Do NOT use NEXT_PUBLIC_* here — they get inlined at build time
+// and can leak .env.local values into production. On Vercel set DODO_PRODUCT_* (no NEXT_PUBLIC_).
+function getProductIdMap(): Record<string, string> {
+  return {
+    "starter_monthly": process.env.DODO_PRODUCT_STARTER_MONTHLY ?? "",
+    "starter_yearly": process.env.DODO_PRODUCT_STARTER_YEARLY ?? "",
+    "growth_monthly": process.env.DODO_PRODUCT_GROWTH_MONTHLY ?? "",
+    "growth_yearly": process.env.DODO_PRODUCT_GROWTH_YEARLY ?? "",
+    "business_monthly": process.env.DODO_PRODUCT_BUSINESS_MONTHLY ?? "",
+    "business_yearly": process.env.DODO_PRODUCT_BUSINESS_YEARLY ?? "",
+  }
+}
+
 /**
  * Map plan ID and billing interval to Dodo Payments product ID.
- * Starter has 7-day trial in Dodo; discount "subscription cycle limit" = 2 so first paid charge gets discount.
+ * Uses server env vars at runtime so production (Vercel) uses live product IDs.
  */
 export function getDodoProductId(planId: PlanId, interval: BillingInterval): string {
-  const productMap: Record<string, string> = {
-    "starter_monthly": process.env.NEXT_PUBLIC_DODO_PRODUCT_STARTER_MONTHLY || "",
-    "starter_yearly": process.env.NEXT_PUBLIC_DODO_PRODUCT_STARTER_YEARLY || "",
-    "growth_monthly": process.env.NEXT_PUBLIC_DODO_PRODUCT_GROWTH_MONTHLY || "",
-    "growth_yearly": process.env.NEXT_PUBLIC_DODO_PRODUCT_GROWTH_YEARLY || "",
-    "business_monthly": process.env.NEXT_PUBLIC_DODO_PRODUCT_BUSINESS_MONTHLY || "",
-    "business_yearly": process.env.NEXT_PUBLIC_DODO_PRODUCT_BUSINESS_YEARLY || "",
-  }
-
+  const productMap = getProductIdMap()
   const key = `${planId}_${interval}`
   const productId = productMap[key]
 
@@ -22,4 +27,21 @@ export function getDodoProductId(planId: PlanId, interval: BillingInterval): str
   }
 
   return productId
+}
+
+/**
+ * Map Dodo product ID back to plan id and interval. Used by webhook, success, subscription status.
+ */
+export function getPlanFromProductId(
+  productId: string
+): { planId: PlanId; interval: BillingInterval } | null {
+  const productMap = getProductIdMap()
+  const entries = Object.entries(productMap) as [string, string][]
+  for (const [key, id] of entries) {
+    if (id && id === productId) {
+      const [planId, interval] = key.split("_") as [PlanId, BillingInterval]
+      return { planId, interval }
+    }
+  }
+  return null
 }

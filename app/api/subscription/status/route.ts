@@ -10,19 +10,7 @@ import { PLANS } from "@/lib/subscription/plans"
 import type { PlanId } from "@/lib/subscription/plans"
 import { isUpgrade, isDowngrade, getPlanChangeEffectiveDate } from "@/lib/subscription/plan-comparison"
 import { dodoPayments } from "@/lib/dodo-payments/client"
-
-// Helper to map product ID to plan
-function getPlanFromProductId(productId: string): { planId: string; interval: string } | null {
-  const productIdToPlan: Record<string, { planId: string; interval: string }> = {
-    [process.env.NEXT_PUBLIC_DODO_PRODUCT_STARTER_MONTHLY || ""]: { planId: "starter", interval: "monthly" },
-    [process.env.NEXT_PUBLIC_DODO_PRODUCT_STARTER_YEARLY || ""]: { planId: "starter", interval: "yearly" },
-    [process.env.NEXT_PUBLIC_DODO_PRODUCT_GROWTH_MONTHLY || ""]: { planId: "growth", interval: "monthly" },
-    [process.env.NEXT_PUBLIC_DODO_PRODUCT_GROWTH_YEARLY || ""]: { planId: "growth", interval: "yearly" },
-    [process.env.NEXT_PUBLIC_DODO_PRODUCT_BUSINESS_MONTHLY || ""]: { planId: "business", interval: "monthly" },
-    [process.env.NEXT_PUBLIC_DODO_PRODUCT_BUSINESS_YEARLY || ""]: { planId: "business", interval: "yearly" },
-  }
-  return productIdToPlan[productId] || null
-}
+import { getPlanFromProductId } from "@/lib/dodo-payments/products"
 
 export async function GET(request: NextRequest) {
   unstable_noStore()

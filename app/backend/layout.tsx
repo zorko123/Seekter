@@ -33,6 +33,10 @@ const pageHeaders: Record<string, { title: string; subtitle?: string }> = {
     title: "Monetization Hub",
     subtitle: "Manage monetization articles for users",
   },
+  "/backend/blog-posts": {
+    title: "Blog Posts",
+    subtitle: "Create and manage blog posts",
+  },
 }
 
 export default function BackendLayout({

@@ -294,3 +294,18 @@ html {
     overflow: visible !important;
   }
 }
+
+/* Blog post body (Quill HTML) */
+.blog-body h1 { @apply text-2xl font-bold mt-6 mb-2; }
+.blog-body h2 { @apply text-xl font-semibold mt-6 mb-2; }
+.blog-body h3 { @apply text-lg font-semibold mt-4 mb-2; }
+.blog-body p { @apply my-3 leading-relaxed; }
+.blog-body ul { @apply my-3 list-disc pl-6; }
+.blog-body ol { @apply my-3 list-decimal pl-6; }
+.blog-body a { @apply text-primary underline underline-offset-2 hover:opacity-90; }
+.blog-body blockquote { @apply border-l-4 border-primary/50 pl-4 my-3 italic text-muted-foreground; }
+.blog-body pre, .blog-body code { @apply rounded bg-muted px-1.5 py-0.5 text-sm font-mono; }
+.blog-body pre { @apply block p-4 overflow-x-auto my-3; }
+.blog-body img { @apply rounded-lg max-w-full h-auto my-3; }
+.blog-body strong { @apply font-semibold; }
+.blog-body hr { @apply my-6 border-border; }

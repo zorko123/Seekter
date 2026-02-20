@@ -3,6 +3,7 @@ import { createServerClient } from "@/lib/supabase/server"
 import { createAdminClient } from "@/lib/supabase/admin-server"
 import { PLANS } from "@/lib/subscription/plans"
 import { dodoPayments } from "@/lib/dodo-payments/client"
+import { getPlanFromProductId } from "@/lib/dodo-payments/products"
 
 export async function GET(request: NextRequest) {
   try {
@@ -204,15 +205,7 @@ export async function GET(request: NextRequest) {
 
     // If not in metadata, infer from product_id (Starter has 7-day trial in Dodo)
     if (!planId && subscription.product_id) {
-      const productIdToPlan: Record<string, { planId: string; interval: string }> = {
-        [process.env.NEXT_PUBLIC_DODO_PRODUCT_STARTER_MONTHLY || ""]: { planId: "starter", interval: "monthly" },
-        [process.env.NEXT_PUBLIC_DODO_PRODUCT_STARTER_YEARLY || ""]: { planId: "starter", interval: "yearly" },
-        [process.env.NEXT_PUBLIC_DODO_PRODUCT_GROWTH_MONTHLY || ""]: { planId: "growth", interval: "monthly" },
-        [process.env.NEXT_PUBLIC_DODO_PRODUCT_GROWTH_YEARLY || ""]: { planId: "growth", interval: "yearly" },
-        [process.env.NEXT_PUBLIC_DODO_PRODUCT_BUSINESS_MONTHLY || ""]: { planId: "business", interval: "monthly" },
-        [process.env.NEXT_PUBLIC_DODO_PRODUCT_BUSINESS_YEARLY || ""]: { planId: "business", interval: "yearly" },
-      }
-      const planInfo = productIdToPlan[subscription.product_id]
+      const planInfo = getPlanFromProductId(subscription.product_id)
       if (planInfo) {
         planId = planInfo.planId
         billingInterval = planInfo.interval

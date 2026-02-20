@@ -5,6 +5,7 @@ import { isUpgrade, isDowngrade } from "@/lib/subscription/plan-comparison"
 import type { PlanId } from "@/lib/subscription/plans"
 import { validateDiscountCode } from "@/lib/dodo-payments/discounts"
 import { dodoPayments, isDodoTestMode } from "@/lib/dodo-payments/client"
+import { getPlanFromProductId } from "@/lib/dodo-payments/products"
 
 // Disable body parsing to get raw body for signature verification
 export const runtime = "nodejs"
@@ -641,15 +642,7 @@ export async function POST(request: NextRequest) {
         let planId: string | null = null
         let billingInterval: string | null = null
         if (productId) {
-          const productIdToPlan: Record<string, { planId: string; interval: string }> = {
-            [process.env.NEXT_PUBLIC_DODO_PRODUCT_STARTER_MONTHLY || ""]: { planId: "starter", interval: "monthly" },
-            [process.env.NEXT_PUBLIC_DODO_PRODUCT_STARTER_YEARLY || ""]: { planId: "starter", interval: "yearly" },
-            [process.env.NEXT_PUBLIC_DODO_PRODUCT_GROWTH_MONTHLY || ""]: { planId: "growth", interval: "monthly" },
-            [process.env.NEXT_PUBLIC_DODO_PRODUCT_GROWTH_YEARLY || ""]: { planId: "growth", interval: "yearly" },
-            [process.env.NEXT_PUBLIC_DODO_PRODUCT_BUSINESS_MONTHLY || ""]: { planId: "business", interval: "monthly" },
-            [process.env.NEXT_PUBLIC_DODO_PRODUCT_BUSINESS_YEARLY || ""]: { planId: "business", interval: "yearly" },
-          }
-          const planInfo = productIdToPlan[productId]
+          const planInfo = getPlanFromProductId(productId)
           if (planInfo) {
             planId = planInfo.planId
             billingInterval = planInfo.interval

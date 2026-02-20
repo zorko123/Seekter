@@ -7,13 +7,12 @@ import {
   LayoutDashboard,
   Users,
   Settings,
-  Shield,
   Ticket,
   LogOut,
-  Bell,
   UserPlus,
   DollarSign,
   Ban,
+  FileText,
 } from "lucide-react"
 import {
   Sidebar,
@@ -65,6 +64,11 @@ const adminNav = [
     title: "Monetization Hub",
     url: "/backend/monetization-hub",
     icon: DollarSign,
+  },
+  {
+    title: "Blog Posts",
+    url: "/backend/blog-posts",
+    icon: FileText,
   },
   {
     title: "Settings",

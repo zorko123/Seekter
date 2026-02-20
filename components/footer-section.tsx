@@ -7,6 +7,7 @@ const links = [
   { title: 'How it works', href: '/#how-it-works' },
   { title: 'Solution', href: '/#solution' },
   { title: 'Pricing', href: '/#pricing' },
+  { title: 'Blog', href: '/blog' },
   { title: 'Contact', href: '/contact-us' },
   { title: 'Affiliate', href: '/affiliate' },
 ]
