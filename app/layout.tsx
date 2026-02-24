@@ -99,13 +99,14 @@ export default function RootLayout({
         className={`${nunitoSans.variable} antialiased`}
       >
         {gaId && <NextGoogleAnalytics gaId={gaId} />}
-        <PostHogProvider>
-          <ThemeProvider
-            attribute="class"
-            defaultTheme="system"
-            enableSystem
-            disableTransitionOnChange
-          >
+        <Suspense fallback={null}>
+          <PostHogProvider>
+            <ThemeProvider
+              attribute="class"
+              defaultTheme="system"
+              enableSystem
+              disableTransitionOnChange
+            >
             <SWRProvider>
               <AuthProvider>
                 {gaId && (
@@ -119,7 +120,8 @@ export default function RootLayout({
               </AuthProvider>
             </SWRProvider>
           </ThemeProvider>
-        </PostHogProvider>
+          </PostHogProvider>
+        </Suspense>
       </body>
     </html>
   );
