@@ -53,6 +53,7 @@ import { useSettings, useSearchResults } from "@/lib/swr/hooks"
 import { showToast } from "@/lib/utils/toast"
 import { toast } from "sonner"
 import { createNotification } from "@/lib/api/notifications"
+import posthog from "posthog-js"
 import Link from "next/link"
 import type { ClientLead, SavedSearch, SearchCriteria, LeadStatus } from "@/lib/seekter/types"
 
@@ -220,6 +221,9 @@ function FindClientsContent() {
       } else {
         showToast(`Found ${newCount} businesses`, "success")
       }
+      try {
+        posthog.capture("Created search", { source: "client", result_count: newCount })
+      } catch (_) {}
     } catch (error: any) {
       toast.dismiss(loadingToast)
       console.error("Search failed:", error)
@@ -257,6 +261,9 @@ function FindClientsContent() {
   const handleSaveLead = async (leadId: string) => {
     try {
       await saveResultAsLead(leadId)
+      try {
+        posthog.capture("Saved lead", { source: "client" })
+      } catch (_) {}
       // Remove from results list after saving
       setResults((prev) => prev.filter((r) => r.id !== leadId))
       // Revalidate SWR cache to sync across tabs/browsers
@@ -396,6 +403,11 @@ function FindClientsContent() {
       // Revalidate SWR cache to sync across tabs/browsers
       await mutateResults()
       
+      if (savedCount > 0) {
+        try {
+          posthog.capture("Saved lead", { source: "client", count: savedCount })
+        } catch (_) {}
+      }
       if (errorCount > 0) {
         showToast(`Saved ${savedCount} lead(s). ${errorCount} already existed.`, "info")
       } else {

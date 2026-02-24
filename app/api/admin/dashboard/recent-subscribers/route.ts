@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin-server"
-import { getDisplayAmount } from "@/lib/subscription/plans"
 
 export async function GET(request: NextRequest) {
   try {
@@ -62,16 +61,13 @@ export async function GET(request: NextRequest) {
           const amountPaid = payment?.amount_paid != null ? parseFloat(payment.amount_paid.toString()) : 0
           if (!payment || amountPaid <= 0) return null
 
-          const planId = payment.plan_id ?? profile.subscription_type
-          const billingInterval = payment.billing_interval ?? profile.billing_interval
-          const displayAmount = getDisplayAmount(amountPaid, planId, billingInterval)
           const isUpgradeDifference = payment?.payment_type === "upgrade_difference"
-          const amountLabel = isUpgradeDifference ? `+$${displayAmount.toFixed(2)}` : `$${displayAmount.toFixed(2)}`
+          const amountLabel = isUpgradeDifference ? `+$${amountPaid.toFixed(2)}` : `$${amountPaid.toFixed(2)}`
 
           return {
             name,
             email,
-            amount: displayAmount,
+            amount: amountPaid,
             amountLabel,
             isUpgradeDifference,
             subscriptionType: profile.subscription_type,

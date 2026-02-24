@@ -296,6 +296,7 @@ html {
 }
 
 /* Blog post body (Quill HTML) */
+.blog-body { @apply overflow-x-hidden break-words; }
 .blog-body h1 { @apply text-2xl font-bold mt-6 mb-2; }
 .blog-body h2 { @apply text-xl font-semibold mt-6 mb-2; }
 .blog-body h3 { @apply text-lg font-semibold mt-4 mb-2; }

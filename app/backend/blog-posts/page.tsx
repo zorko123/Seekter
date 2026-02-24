@@ -322,7 +322,7 @@ export default function AdminBlogPostsPage() {
       </Card>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+        <DialogContent className="max-h-[95vh] max-w-5xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editingId ? "Edit post" : "New post"}</DialogTitle>
             <DialogDescription>Fill in the fields below. Body supports rich text.</DialogDescription>

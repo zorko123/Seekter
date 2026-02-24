@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge"
 import { Check, ArrowRight, X } from "lucide-react"
 import { showToast } from "@/lib/utils/toast"
 import { cn } from "@/lib/utils"
+import posthog from "posthog-js"
 
 function PricingContent() {
   const { user } = useAuth()
@@ -164,11 +165,17 @@ function PricingContent() {
       }
 
       if (data.success && data.url) {
+        try {
+          posthog.capture("Checkout started", { plan_id: "starter", interval, source: "upgrade_from_trial" })
+        } catch (_) {}
         showToast("Redirecting to checkout...", "success")
         window.location.href = data.url
         return
       }
       if (data.success && !data.url) {
+        try {
+          posthog.capture("Upgraded from trial to paid", { plan_id: "starter", interval })
+        } catch (_) {}
         showToast("Processing your upgrade...", "success")
         setTimeout(() => router.push("/settings?upgrade=success"), 12000)
         setLoadingPlan(null)
@@ -421,6 +428,9 @@ function PricingContent() {
       }
 
       if (data.url) {
+        try {
+          posthog.capture("Checkout started", { plan_id: planId, interval: billingInterval })
+        } catch (_) {}
         window.location.href = data.url
       } else {
         throw new Error("No checkout URL returned")

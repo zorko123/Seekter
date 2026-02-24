@@ -9,6 +9,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { SWRProvider } from "@/lib/swr/config";
 import { GoogleAnalytics } from "@/components/analytics/GoogleAnalytics";
 import { ScrollToHash } from "@/components/scroll-to-hash";
+import { PostHogProvider } from "@/components/analytics/PostHogProvider";
 
 const nunitoSans = Nunito_Sans({
   variable: "--font-sans",
@@ -98,25 +99,27 @@ export default function RootLayout({
         className={`${nunitoSans.variable} antialiased`}
       >
         {gaId && <NextGoogleAnalytics gaId={gaId} />}
-        <ThemeProvider
-          attribute="class"
-          defaultTheme="system"
-          enableSystem
-          disableTransitionOnChange
-        >
-          <SWRProvider>
-            <AuthProvider>
-              {gaId && (
-              <Suspense fallback={null}>
-                <GoogleAnalytics gaId={gaId} />
-              </Suspense>
-            )}
-              <ScrollToHash />
-              {children}
-              <Toaster />
-            </AuthProvider>
-          </SWRProvider>
-        </ThemeProvider>
+        <PostHogProvider>
+          <ThemeProvider
+            attribute="class"
+            defaultTheme="system"
+            enableSystem
+            disableTransitionOnChange
+          >
+            <SWRProvider>
+              <AuthProvider>
+                {gaId && (
+                  <Suspense fallback={null}>
+                    <GoogleAnalytics gaId={gaId} />
+                  </Suspense>
+                )}
+                <ScrollToHash />
+                {children}
+                <Toaster />
+              </AuthProvider>
+            </SWRProvider>
+          </ThemeProvider>
+        </PostHogProvider>
       </body>
     </html>
   );

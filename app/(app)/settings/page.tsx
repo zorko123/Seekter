@@ -28,6 +28,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Info, ExternalLink } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
+import posthog from "posthog-js"
 import type { AIModel } from "@/lib/seekter/types"
 
 // Platform options for settings
@@ -355,6 +356,19 @@ function SettingsContent() {
             sessionStorage.removeItem("subscription_loaded")
             sessionStorage.removeItem("subscription_data")
             sessionStorage.setItem("subscription_should_reload", "true")
+          }
+          
+          // Key events for PostHog: Started trial vs Subscribed (paid)
+          try {
+            const subData = await getSubscriptionStatus(true)
+            const sub = subData?.subscription
+            if (sub?.isTrialActive) {
+              posthog.capture("Started trial", { plan: sub.planName, interval: sub.billingInterval })
+            } else if (sub?.type && sub.type !== "trial" && sub.status === "active") {
+              posthog.capture("Subscribed", { plan: sub.planName, interval: sub.billingInterval })
+            }
+          } catch (_) {
+            // Non-blocking: analytics only
           }
           
           // Check if this was a payment method update (status might be active after update)

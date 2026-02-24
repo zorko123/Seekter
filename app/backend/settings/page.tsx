@@ -59,6 +59,16 @@ export default function AdminSettingsPage() {
     is_published: false,
   })
 
+  // Navbar banner
+  const [navbarBanner, setNavbarBanner] = useState<{
+    content: string
+    linkText: string
+    linkUrl: string
+    published: boolean
+  }>({ content: "", linkText: "", linkUrl: "", published: false })
+  const [isLoadingBanner, setIsLoadingBanner] = useState(false)
+  const [isSavingBanner, setIsSavingBanner] = useState(false)
+
   // Trending niches (manual 6)
   type TrendingNicheDraft = {
     trendName: string
@@ -124,8 +134,61 @@ export default function AdminSettingsPage() {
       fetchSystemStatus()
       fetchPatchNotes()
       fetchPublishedTrendingNiches()
+      fetchNavbarBanner()
     }
   }, [isAdmin])
+
+  const fetchNavbarBanner = async () => {
+    setIsLoadingBanner(true)
+    try {
+      const res = await fetch("/api/site-settings?key=navbar_banner", { cache: "no-store" })
+      if (res.ok) {
+        const data = await res.json()
+        const v = data?.value
+        if (v && typeof v === "object") {
+          setNavbarBanner({
+            content: typeof v.content === "string" ? v.content : "",
+            linkText: typeof v.linkText === "string" ? v.linkText : "",
+            linkUrl: typeof v.linkUrl === "string" ? v.linkUrl : "",
+            published: Boolean(v.published),
+          })
+        }
+      }
+    } catch {
+      // ignore
+    } finally {
+      setIsLoadingBanner(false)
+    }
+  }
+
+  const handleSaveNavbarBanner = async () => {
+    setIsSavingBanner(true)
+    try {
+      const res = await fetch("/api/admin/site-settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          key: "navbar_banner",
+          value: {
+            content: navbarBanner.content.trim(),
+            linkText: navbarBanner.linkText.trim(),
+            linkUrl: navbarBanner.linkUrl.trim(),
+            published: navbarBanner.published,
+          },
+        }),
+      })
+      if (res.ok) {
+        showToast("Navbar banner saved", "success")
+      } else {
+        const data = await res.json()
+        showToast(data.error || "Failed to save banner", "error")
+      }
+    } catch {
+      showToast("Failed to save navbar banner", "error")
+    } finally {
+      setIsSavingBanner(false)
+    }
+  }
 
   const fetchPublishedTrendingNiches = async () => {
     setIsLoadingTrendingNiches(true)
@@ -444,6 +507,67 @@ export default function AdminSettingsPage() {
               )}
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Navbar Banner</CardTitle>
+          <CardDescription>Edit the banner text shown below the main navbar. You can add one link by setting &quot;Link text&quot; and &quot;Link URL&quot; — that text in your banner will become a link.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {isLoadingBanner ? (
+            <div className="space-y-4">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-4 w-24" />
+            </div>
+          ) : (
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="banner-content">Banner text</Label>
+                <Input
+                  id="banner-content"
+                  placeholder="e.g. Summer sale is on — get 20% off"
+                  value={navbarBanner.content}
+                  onChange={(e) => setNavbarBanner((b) => ({ ...b, content: e.target.value }))}
+                />
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="banner-link-text">Link text (optional)</Label>
+                  <Input
+                    id="banner-link-text"
+                    placeholder="e.g. Get 20% off"
+                    value={navbarBanner.linkText}
+                    onChange={(e) => setNavbarBanner((b) => ({ ...b, linkText: e.target.value }))}
+                  />
+                  <p className="text-xs text-muted-foreground">The exact phrase in your banner text that should be a link</p>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="banner-link-url">Link URL (optional)</Label>
+                  <Input
+                    id="banner-link-url"
+                    placeholder="https://..."
+                    value={navbarBanner.linkUrl}
+                    onChange={(e) => setNavbarBanner((b) => ({ ...b, linkUrl: e.target.value }))}
+                  />
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="banner-published"
+                  checked={navbarBanner.published}
+                  onCheckedChange={(checked) => setNavbarBanner((b) => ({ ...b, published: Boolean(checked) }))}
+                />
+                <Label htmlFor="banner-published" className="cursor-pointer font-normal">Published (show banner on site)</Label>
+              </div>
+              <Button onClick={handleSaveNavbarBanner} disabled={isSavingBanner}>
+                {isSavingBanner && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Save banner
+              </Button>
+            </>
+          )}
         </CardContent>
       </Card>
 

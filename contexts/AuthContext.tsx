@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { supabase } from "@/lib/supabase/client"
 import type { User } from "@supabase/supabase-js"
+import posthog from "posthog-js"
 
 /** On local dev we never send captcha to Supabase so auth works with CAPTCHA disabled locally. */
 function isLocalDev(): boolean {
@@ -45,6 +46,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => subscription.unsubscribe()
   }, [])
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    if (!process.env.NEXT_PUBLIC_POSTHOG_KEY) return
+
+    if (user) {
+      try {
+        posthog.identify(user.id, {
+          email: user.email,
+        })
+      } catch (err) {
+        console.error("PostHog identify failed:", err)
+      }
+    } else {
+      // Clear identity on sign-out
+      posthog.reset()
+    }
+  }, [user])
 
   const signIn = async (email: string, password: string, redirectTo: string = "/pricing", captchaToken?: string) => {
     const token = isLocalDev() ? undefined : captchaToken

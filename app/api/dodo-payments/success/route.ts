@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createServerClient } from "@/lib/supabase/server"
 import { createAdminClient } from "@/lib/supabase/admin-server"
-import { PLANS } from "@/lib/subscription/plans"
+import { PLANS, getDisplayAmount } from "@/lib/subscription/plans"
 import { dodoPayments } from "@/lib/dodo-payments/client"
 import { getPlanFromProductId } from "@/lib/dodo-payments/products"
 
@@ -342,47 +342,56 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      // Get payment amount from subscription
-      // CRITICAL: Commission is calculated on the NET amount paid by the customer (after discounts, excluding taxes)
-      // amount_subtotal = net revenue after discount, before taxes (USE THIS FOR COMMISSION)
-      // amount_total = final amount including taxes (what customer actually paid)
-      // amount_original = full price before discount (for reference)
-      
-      const sub = subscription as { amount_total?: number; amount_subtotal?: number; amount?: number }
-      const amountTotal = sub.amount_total || sub.amount || null
-      const amountSubtotal = sub.amount_subtotal || null
-      const amountOriginal = sub.amount || null
-      
-      // Get full plan price for amount_original (before discount)
+      // Get payment amount: prefer settlement amount (USD) for Adaptive Currency so we never store MYR/etc as USD
       const planKey = (planId || "growth") as "starter" | "growth" | "business"
       const plan = PLANS[planKey]
       const fullPlanPrice = plan ? (billingInterval === "yearly" ? plan.yearlyPrice : plan.monthlyPrice) : null
-      
-      // Use amount_subtotal for amount_paid (net after discount, before taxes) - this is what commission is calculated on
-      // If not available, use amount_total (may include taxes, but better than nothing)
-      let finalAmountPaid = null
-      if (amountSubtotal) {
-        finalAmountPaid = parseFloat(amountSubtotal.toString()) / 100
-        console.log(`[SUCCESS CALLBACK] Using amount_subtotal (net after discount, before taxes): $${finalAmountPaid}`)
-      } else if (amountTotal) {
-        finalAmountPaid = parseFloat(amountTotal.toString()) / 100
-        console.log(`[SUCCESS CALLBACK] Using amount_total (final including taxes): $${finalAmountPaid}`)
-        console.warn(`[SUCCESS CALLBACK] ⚠ WARNING: amount_total may include taxes`)
+
+      let finalAmountPaid: number | null = null
+      let useSettlementCurrency = false
+
+      try {
+        const subDetails = subscription as { latest_payment?: { payment_id?: string } }
+        const paymentId = subDetails.latest_payment?.payment_id
+        if (paymentId) {
+          const payment = await dodoPayments.payments.retrieve(paymentId)
+          const pay = payment as { settlement_amount?: number; settlement_currency?: string }
+          if (pay.settlement_amount != null && pay.settlement_currency === "USD") {
+            finalAmountPaid = parseFloat(pay.settlement_amount.toString()) / 100
+            useSettlementCurrency = true
+            console.log(`[SUCCESS CALLBACK] Using settlement amount (USD): $${finalAmountPaid}`)
+          }
+        }
+      } catch (err) {
+        console.warn(`[SUCCESS CALLBACK] Could not fetch payment for settlement amount:`, err)
+      }
+
+      if (finalAmountPaid == null) {
+        // Fallback: subscription amounts (may be in customer currency, e.g. MYR - do not use for non-USD)
+        const sub = subscription as { amount_total?: number; amount_subtotal?: number; amount?: number; currency?: string }
+        const amountTotal = sub.amount_total || sub.amount || null
+        const amountSubtotal = sub.amount_subtotal || null
+        const customerCurrency = (sub.currency || "").toUpperCase()
+        if (customerCurrency === "USD") {
+          if (amountSubtotal) {
+            finalAmountPaid = parseFloat(amountSubtotal.toString()) / 100
+            console.log(`[SUCCESS CALLBACK] Using amount_subtotal (USD): $${finalAmountPaid}`)
+          } else if (amountTotal) {
+            finalAmountPaid = parseFloat(amountTotal.toString()) / 100
+            console.log(`[SUCCESS CALLBACK] Using amount_total (USD): $${finalAmountPaid}`)
+          }
+        }
+        if (finalAmountPaid == null && customerCurrency !== "USD" && fullPlanPrice) {
+          finalAmountPaid = fullPlanPrice
+          useSettlementCurrency = true
+          console.log(`[SUCCESS CALLBACK] Non-USD subscription (${customerCurrency}); using plan price (USD): $${finalAmountPaid}`)
+        }
       }
       
-      // Calculate amount_original (full price before discount)
-      let finalAmountOriginal = fullPlanPrice
-      if (amountOriginal && fullPlanPrice) {
-        const parsedOriginal = parseFloat(amountOriginal.toString()) / 100
-        // Use the higher value (plan price or subscription amount) as original
-        finalAmountOriginal = Math.max(parsedOriginal, fullPlanPrice)
-      } else if (fullPlanPrice) {
-        finalAmountOriginal = fullPlanPrice
-      } else if (amountOriginal) {
-        finalAmountOriginal = parseFloat(amountOriginal.toString()) / 100
-      }
-      
-      // If no amount from subscription, use plan pricing as fallback
+      // amount_original = full price before discount (for display/affiliate)
+      let finalAmountOriginal = fullPlanPrice ?? finalAmountPaid ?? 0
+
+      // If still no amount, use plan pricing as fallback
       if (!finalAmountPaid || finalAmountPaid === 0) {
         if (fullPlanPrice) {
           // Calculate discounted amount if we have a discount code
@@ -415,12 +424,17 @@ export async function GET(request: NextRequest) {
         }
       }
       
+      // Cap at plan price so we never store wrong-currency or inflated amounts
+      const amountToStore = getDisplayAmount(finalAmountPaid!, planId || null, billingInterval || null)
+      const currencyToStore = useSettlementCurrency || (subscription as { currency?: string }).currency === "USD" ? "USD" : (subscription as { currency?: string }).currency || "USD"
+
       console.log(`[SUCCESS CALLBACK] Payment amounts:`)
       console.log(`  - amount_original (full price): $${finalAmountOriginal}`)
-      console.log(`  - amount_paid (after discount, before taxes): $${finalAmountPaid}`)
+      console.log(`  - amount_paid (stored): $${amountToStore}${amountToStore !== finalAmountPaid ? ` (capped from $${finalAmountPaid})` : ""}`)
+      console.log(`  - currency: ${currencyToStore}`)
       console.log(`  - discount_code: ${finalDiscountCode || "none"}`)
 
-      if (finalAmountPaid && finalAmountPaid > 0) {
+      if (amountToStore > 0) {
         // Check if payment already exists
         const { data: existingPayment } = await adminSupabase
           .from("payments")
@@ -461,9 +475,9 @@ export async function GET(request: NextRequest) {
             dodo_subscription_id: subscriptionId,
             dodo_checkout_session_id: fullCheckoutSession?.dodo_session_id || null,
             dodo_payment_id: dodoPaymentId,
-            amount_paid: finalAmountPaid, // What customer actually paid (from Dodo Payments - used for revenue and commission)
-            amount_original: finalAmountOriginal || finalAmountPaid, // Full price before discount (for reference)
-            currency: subscription.currency || 'USD', // Use currency from subscription (handles BAM conversion)
+            amount_paid: amountToStore,
+            amount_original: finalAmountOriginal || amountToStore,
+            currency: currencyToStore,
             plan_id: planId || "growth",
             billing_interval: billingInterval || "monthly",
             discount_code: finalDiscountCode,
@@ -474,7 +488,7 @@ export async function GET(request: NextRequest) {
           
           console.log(`[SUCCESS CALLBACK] Saving payment with all fields:`)
           console.log(`  - amount_original (full price): $${paymentData.amount_original}`)
-          console.log(`  - amount_paid (after discount): $${paymentData.amount_paid}`)
+          console.log(`  - amount_paid (USD): $${paymentData.amount_paid}`)
           console.log(`  - dodo_checkout_session_id: ${paymentData.dodo_checkout_session_id || "none"}`)
           console.log(`  - dodo_payment_id: ${paymentData.dodo_payment_id || "none"}`)
           console.log(`  - referral_code: ${paymentData.referral_code || "none"}`)
@@ -482,7 +496,7 @@ export async function GET(request: NextRequest) {
           console.log(`  - discount_code: ${paymentData.discount_code || "none"}`)
 
           console.log(`[SUCCESS CALLBACK] Saving payment to database:`, {
-            amount_paid: finalAmountPaid,
+            amount_paid: amountToStore,
             discount_code: finalDiscountCode,
             plan_id: planId,
             billing_interval: billingInterval,
@@ -496,7 +510,7 @@ export async function GET(request: NextRequest) {
             console.error(`[SUCCESS CALLBACK] ✗ Error saving payment:`, paymentError)
             console.error(`[SUCCESS CALLBACK] Payment error details:`, JSON.stringify(paymentError, null, 2))
           } else {
-            console.log(`[SUCCESS CALLBACK] ✓ Payment saved successfully: $${finalAmountPaid} with discount_code: ${finalDiscountCode || "none"}`)
+            console.log(`[SUCCESS CALLBACK] ✓ Payment saved successfully: $${amountToStore} (USD) with discount_code: ${finalDiscountCode || "none"}`)
             
             // Check if it matches an affiliate
             if (finalDiscountCode) {
@@ -518,7 +532,7 @@ export async function GET(request: NextRequest) {
           console.log(`[SUCCESS CALLBACK] Payment already exists for subscription ${subscriptionId}`)
         }
       } else {
-        console.warn(`[SUCCESS CALLBACK] ⚠ Cannot save payment - no amount found (finalAmountPaid: ${finalAmountPaid})`)
+        console.warn(`[SUCCESS CALLBACK] ⚠ Cannot save payment - no amount found`)
       }
     } catch (paymentError: any) {
       console.error(`[SUCCESS CALLBACK] ✗ Error saving payment:`, paymentError)

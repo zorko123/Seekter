@@ -483,33 +483,50 @@ export async function POST(request: NextRequest) {
         // Save payment to payments table (skip when still in trial - no charge yet)
         if (!trialEndDate) {
         try {
-          // Extract payment information from session
-          // CRITICAL: Commission is calculated on the NET amount paid by the customer
-          // This means: amount AFTER discounts, excluding taxes (net revenue)
-          // Dodo Payments provides:
-          // - amount_subtotal: Amount after discount, before taxes (NET REVENUE - use this for commission)
-          // - amount_total: Final amount including taxes (what customer actually paid)
-          // - amount: Base amount before discount
-          
-          // Use amount_subtotal for commission (net after discount, before taxes)
-          // This is the actual revenue amount that commission should be calculated on
-          let amountPaid = null
-          if (session.amount_subtotal) {
-            amountPaid = parseFloat(session.amount_subtotal) / 100
-            console.log(`[AFFILIATE DEBUG] Using amount_subtotal (net after discount, before taxes): $${amountPaid}`)
-          } else if (session.amount_total) {
-            amountPaid = parseFloat(session.amount_total) / 100
-            console.log(`[AFFILIATE DEBUG] Using amount_total (final including taxes): $${amountPaid}`)
-            console.warn(`[AFFILIATE DEBUG] ⚠ WARNING: Using amount_total - taxes may be included in commission calculation`)
-          } else if (session.amount) {
-            amountPaid = parseFloat(session.amount) / 100
-            console.log(`[AFFILIATE DEBUG] Using amount (base before discount): $${amountPaid}`)
-            console.warn(`[AFFILIATE DEBUG] ⚠ WARNING: Using base amount - discount not accounted for`)
+          // Prefer settlement amount (USD) for Adaptive Currency so we never store MYR/etc as USD
+          let amountPaid: number | null = null
+          let currencyToStore = (session as { currency?: string }).currency || "USD"
+          const sessionPaymentId = (session as { payment_id?: string }).payment_id
+          if (sessionPaymentId) {
+            try {
+              const payment = await dodoPayments.payments.retrieve(sessionPaymentId)
+              const pay = payment as { settlement_amount?: number; settlement_currency?: string }
+              if (pay.settlement_amount != null && pay.settlement_currency === "USD") {
+                amountPaid = parseFloat(pay.settlement_amount.toString()) / 100
+                currencyToStore = "USD"
+                console.log(`[AFFILIATE DEBUG] Using settlement amount (USD): $${amountPaid}`)
+              }
+            } catch (err) {
+              console.warn(`[AFFILIATE DEBUG] Could not fetch payment for settlement:`, err)
+            }
           }
-          
-          // Store original amount (before discount) for reference
-          const amountOriginal = session.amount
-            ? parseFloat(session.amount) / 100
+          if (amountPaid == null) {
+            if ((session as { amount_subtotal?: string }).amount_subtotal) {
+              amountPaid = parseFloat((session as { amount_subtotal: string }).amount_subtotal) / 100
+              console.log(`[AFFILIATE DEBUG] Using amount_subtotal: $${amountPaid}`)
+            } else if ((session as { amount_total?: string }).amount_total) {
+              amountPaid = parseFloat((session as { amount_total: string }).amount_total) / 100
+              console.log(`[AFFILIATE DEBUG] Using amount_total: $${amountPaid}`)
+            } else if ((session as { amount?: string }).amount) {
+              amountPaid = parseFloat((session as { amount: string }).amount) / 100
+              console.log(`[AFFILIATE DEBUG] Using amount: $${amountPaid}`)
+            }
+            const sessionCurrency = (session as { currency?: string }).currency || ""
+            if (amountPaid != null && sessionCurrency !== "USD" && sessionCurrency !== "") {
+              const { PLANS, getDisplayAmount } = await import("@/lib/subscription/plans")
+              const planKey = planId as "starter" | "growth" | "business"
+              const plan = PLANS[planKey]
+              if (plan) {
+                const planPrice = billingInterval === "yearly" ? plan.yearlyPrice : plan.monthlyPrice
+                amountPaid = getDisplayAmount(amountPaid, planId, billingInterval)
+                if (amountPaid > planPrice) amountPaid = planPrice
+                currencyToStore = "USD"
+                console.log(`[AFFILIATE DEBUG] Non-USD session (${sessionCurrency}); capping to plan price (USD): $${amountPaid}`)
+              }
+            }
+          }
+          const amountOriginal = (session as { amount?: string }).amount
+            ? parseFloat((session as { amount: string }).amount) / 100
             : amountPaid
 
           // CRITICAL: If discountCode is still null, try to get it from the subscription's discount_id
@@ -527,33 +544,29 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          // Only save payment if we have an amount
+          // Only save payment if we have an amount; cap at plan price for wrong-currency safety
           if (amountPaid !== null && amountPaid > 0) {
-            // Calculate amount_original (full price before discount)
-            // If we have discount code, calculate original from discounted amount
-            let finalAmountOriginal = amountOriginal || amountPaid
-            if (discountCode && amountPaid && amountOriginal && amountOriginal > amountPaid) {
-              // Use the original amount if available
+            const { PLANS, getDisplayAmount } = await import("@/lib/subscription/plans")
+            const amountToStore = getDisplayAmount(amountPaid, planId, billingInterval)
+            let finalAmountOriginal = amountOriginal || amountToStore
+            if (discountCode && amountToStore && amountOriginal && amountOriginal > amountToStore) {
               finalAmountOriginal = amountOriginal
-            } else if (!amountOriginal || amountOriginal === amountPaid) {
-              // If no original amount, use plan pricing
-              const { PLANS } = await import("@/lib/subscription/plans")
+            } else if (!amountOriginal || amountOriginal === amountToStore) {
               const planKey = planId as "starter" | "growth" | "business"
               const plan = PLANS[planKey]
               if (plan) {
                 finalAmountOriginal = billingInterval === "yearly" ? plan.yearlyPrice : plan.monthlyPrice
               }
             }
-            
             const paymentData = {
               user_id: userId,
               dodo_customer_id: customerId,
               dodo_subscription_id: subscriptionId,
               dodo_checkout_session_id: session.id || session.session_id || null,
               dodo_payment_id: session.payment_id || null,
-              amount_paid: amountPaid, // What customer actually paid (from Dodo Payments - used for revenue and commission)
-              amount_original: finalAmountOriginal, // Full price before discount (for reference)
-              currency: session.currency || 'USD', // Preserve currency (handles BAM conversion)
+              amount_paid: amountToStore,
+              amount_original: finalAmountOriginal,
+              currency: currencyToStore,
               plan_id: planId,
               billing_interval: billingInterval,
               discount_code: discountCode,
@@ -564,7 +577,7 @@ export async function POST(request: NextRequest) {
             
             console.log(`[AFFILIATE DEBUG] Payment data with all fields:`)
             console.log(`  - amount_original (full price): $${finalAmountOriginal}`)
-            console.log(`  - amount_paid (after discount): $${amountPaid}`)
+            console.log(`  - amount_paid (stored): $${amountToStore}`)
             console.log(`  - currency: ${paymentData.currency}`)
             console.log(`  - dodo_checkout_session_id: ${paymentData.dodo_checkout_session_id || "none"}`)
             console.log(`  - dodo_payment_id: ${paymentData.dodo_payment_id || "none"}`)
@@ -572,7 +585,7 @@ export async function POST(request: NextRequest) {
 
             console.log(`[AFFILIATE DEBUG] Saving payment to database:`)
             console.log(`  - user_id: ${userId}`)
-            console.log(`  - amount_paid: $${amountPaid}`)
+            console.log(`  - amount_paid: $${amountToStore}`)
             console.log(`  - discount_code: ${discountCode || "none"}`)
             console.log(`  - referral_code: ${referralCode || "none"}`)
             console.log(`  - plan_id: ${planId}`)
@@ -586,8 +599,8 @@ export async function POST(request: NextRequest) {
             if (paymentError) {
               console.error(`[WEBHOOK PAYMENT SAVE] ✗ Error saving payment:`, paymentError)
             } else {
-              console.log(`[WEBHOOK PAYMENT SAVE] ✓ checkout.session.completed → payment saved: subscription_id=${subscriptionId}, user_id=${userId}, amount_paid=$${amountPaid}, discount_code=${discountCode ?? "none"}, plan=${planId} ${billingInterval}`)
-              console.log(`[AFFILIATE DEBUG] ✓ Payment saved successfully: $${amountPaid} for user ${userId} (${planId} ${billingInterval})${discountCode ? ` with discount code: ${discountCode}` : ""}`)
+              console.log(`[WEBHOOK PAYMENT SAVE] ✓ checkout.session.completed → payment saved: subscription_id=${subscriptionId}, user_id=${userId}, amount_paid=$${amountToStore} (USD), discount_code=${discountCode ?? "none"}, plan=${planId} ${billingInterval}`)
+              console.log(`[AFFILIATE DEBUG] ✓ Payment saved successfully: $${amountToStore} for user ${userId} (${planId} ${billingInterval})${discountCode ? ` with discount code: ${discountCode}` : ""}`)
               
               // Check if discount code matches an affiliate
               if (discountCode) {
@@ -603,7 +616,7 @@ export async function POST(request: NextRequest) {
                   console.log(`  - affiliate_id: ${affiliate.id}`)
                   console.log(`  - affiliate_name: ${affiliate.name}`)
                   console.log(`  - discount_code: ${affiliate.discount_code}`)
-                  console.log(`  - payment_amount: $${amountPaid}`)
+                  console.log(`  - payment_amount: $${amountToStore}`)
                   console.log(`[AFFILIATE DEBUG] Commission will be calculated when viewing affiliate stats`)
                 } else {
                   console.log(`[AFFILIATE DEBUG] ⚠ No active affiliate found for discount_code: ${discountCode}`)
@@ -1230,16 +1243,19 @@ export async function POST(request: NextRequest) {
           amount_subtotal: payment.amount_subtotal,
           amount: payment.amount,
           total: payment.total,
+          settlement_amount: (payment as { settlement_amount?: number }).settlement_amount,
+          settlement_currency: (payment as { settlement_currency?: string }).settlement_currency,
         })
 
-        // Extract payment information
-        // CRITICAL: Commission is calculated on NET amount (after discounts, excluding taxes)
-        // amount_subtotal = net revenue after discount, before taxes (USE THIS FOR COMMISSION)
-        // amount_total = final amount including taxes (what customer paid)
-        // recurring_pre_tax_amount = net recurring amount after discount, before taxes
-        
+        // Prefer settlement amount (USD) for Adaptive Currency so we never store MYR/etc as USD
         let amountPaid: number | null = null
-        if (event.type === "payment.succeeded") {
+        const paySettlement = (payment as { settlement_amount?: number; settlement_currency?: string })
+        if (paySettlement.settlement_amount != null && paySettlement.settlement_currency === "USD") {
+          amountPaid = parseFloat(paySettlement.settlement_amount.toString()) / 100
+          console.log(`[AFFILIATE DEBUG] Using settlement amount (USD): $${amountPaid}`)
+        }
+
+        if (amountPaid == null && event.type === "payment.succeeded") {
           // For initial payment, prefer amount_subtotal (net after discount, before taxes)
           if (payment.amount_subtotal) {
             amountPaid = parseFloat(payment.amount_subtotal) / 100
@@ -1269,7 +1285,8 @@ export async function POST(request: NextRequest) {
               console.log(`[AFFILIATE DEBUG] payment.succeeded: full price detected with discount code - using discounted $${amountPaid.toFixed(2)}`)
             }
           }
-        } else if (event.type === "subscription.renewed" || event.type === "invoice.paid") {
+        }
+        if (amountPaid == null && (event.type === "subscription.renewed" || event.type === "invoice.paid")) {
           // For recurring payments, use recurring_pre_tax_amount (net after discount, before taxes)
           // This is the correct amount for commission calculation
           const rawAmount = payment.recurring_pre_tax_amount
@@ -1502,7 +1519,7 @@ export async function POST(request: NextRequest) {
             dodo_payment_id: payment.payment_id || payment.id || payment.payment_id || null,
             amount_paid: amountToStore,
             amount_original: finalAmountOriginal ?? amountToStore,
-            currency: payment.currency || 'USD',
+            currency: paySettlement.settlement_currency === "USD" ? "USD" : (payment.currency || "USD"),
             plan_id: planId,
             billing_interval: billingInterval,
             discount_code: discountCode,

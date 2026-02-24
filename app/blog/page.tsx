@@ -44,7 +44,7 @@ export default async function BlogListPage() {
                         <span className="text-4xl font-light">Seekter</span>
                       </div>
                     )}
-                    <div className="absolute left-3 top-3">
+                    <div className="absolute left-3 top-3 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
                       <Badge
                         variant="secondary"
                         className="rounded-full bg-primary/90 px-3 py-0.5 text-xs font-medium text-primary-foreground backdrop-blur-sm"

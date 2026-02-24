@@ -55,6 +55,7 @@ import { showToast } from "@/lib/utils/toast"
 import { toast } from "sonner"
 import Link from "next/link"
 import { createNotification } from "@/lib/api/notifications"
+import posthog from "posthog-js"
 import type { WebsiteLead, Platform, SavedSearch, SearchCriteria, LeadStatus } from "@/lib/seekter/types"
 
 // Platform options for no-code/low-code tools
@@ -246,6 +247,9 @@ function FindWebsitesContent() {
       } else {
         showToast(`Found ${newCount} businesses`, "success")
       }
+      try {
+        posthog.capture("Created search", { source: "website", result_count: newCount })
+      } catch (_) {}
     } catch (error: any) {
       toast.dismiss(loadingToast)
       console.error("Search failed:", error)
@@ -283,6 +287,9 @@ function FindWebsitesContent() {
   const handleSaveLead = async (leadId: string) => {
     try {
       await saveResultAsLead(leadId)
+      try {
+        posthog.capture("Saved lead", { source: "website" })
+      } catch (_) {}
       // Remove from results list after saving
       setResults((prev) => prev.filter((r) => r.id !== leadId))
       // Revalidate SWR cache to sync across tabs/browsers
@@ -422,6 +429,11 @@ function FindWebsitesContent() {
       // Revalidate SWR cache to sync across tabs/browsers
       await mutateResults()
       
+      if (savedCount > 0) {
+        try {
+          posthog.capture("Saved lead", { source: "website", count: savedCount })
+        } catch (_) {}
+      }
       if (errorCount > 0) {
         showToast(`Saved ${savedCount} lead(s). ${errorCount} already existed.`, "info")
       } else {

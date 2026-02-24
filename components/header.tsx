@@ -6,6 +6,8 @@ import { ThemeToggle } from '@/components/theme-toggle'
 import React from 'react'
 import { cn } from '@/lib/utils'
 
+const NAVBAR_BANNER_KEY = 'navbar_banner'
+
 const menuItems = [
     { name: 'Features', href: '/#features' },
     { name: 'How it works', href: '/#how-it-works' },
@@ -14,9 +16,17 @@ const menuItems = [
     { name: 'Contact', href: '/contact-us' },
 ]
 
+type NavbarBannerValue = {
+    content?: string
+    linkText?: string
+    linkUrl?: string
+    published?: boolean
+}
+
 export const HeroHeader = () => {
     const [menuState, setMenuState] = React.useState(false)
     const [isScrolled, setIsScrolled] = React.useState(false)
+    const [banner, setBanner] = React.useState<NavbarBannerValue | null>(null)
 
     React.useEffect(() => {
         const handleScroll = () => {
@@ -24,6 +34,27 @@ export const HeroHeader = () => {
         }
         window.addEventListener('scroll', handleScroll)
         return () => window.removeEventListener('scroll', handleScroll)
+    }, [])
+
+    React.useEffect(() => {
+        let cancelled = false
+        fetch(`/api/site-settings?key=${NAVBAR_BANNER_KEY}`)
+            .then((res) => res.ok ? res.json() : null)
+            .then((data) => {
+                if (cancelled) return
+                const v = data?.value
+                if (v && typeof v === 'object' && v.published && typeof v.content === 'string' && v.content.trim()) {
+                    setBanner({
+                        content: v.content.trim(),
+                        linkText: typeof v.linkText === 'string' ? v.linkText.trim() : '',
+                        linkUrl: typeof v.linkUrl === 'string' ? v.linkUrl.trim() : '',
+                    })
+                } else {
+                    setBanner(null)
+                }
+            })
+            .catch(() => { if (!cancelled) setBanner(null) })
+        return () => { cancelled = true }
     }, [])
 
     return (
@@ -123,6 +154,26 @@ export const HeroHeader = () => {
                             </div>
                         </div>
                     </div>
+                    {banner?.content && (
+                        <div className="w-full border-t border-border/50 py-1.5 text-center text-sm text-primary">
+                            {banner.linkText && banner.linkUrl && banner.content.includes(banner.linkText) ? (() => {
+                                const i = banner.content!.indexOf(banner.linkText!)
+                                const before = banner.content!.slice(0, i)
+                                const after = banner.content!.slice(i + banner.linkText!.length)
+                                return (
+                                    <>
+                                        {before}
+                                        <Link href={banner.linkUrl!} className="underline hover:no-underline" target="_blank" rel="noopener noreferrer">
+                                            {banner.linkText}
+                                        </Link>
+                                        {after}
+                                    </>
+                                )
+                            })() : (
+                                banner.content
+                            )}
+                        </div>
+                    )}
                 </div>
             </nav>
         </header>
