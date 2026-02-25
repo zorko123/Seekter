@@ -46,6 +46,20 @@ export default function FooterSection() {
         <span className="text-muted-foreground block text-center text-sm">
           © {new Date().getFullYear()} Seekter. All rights reserved.
         </span>
+
+        <a
+          href="https://fazier.com/launches/seekter.co"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-8 flex justify-center"
+          aria-label="Featured on Fazier"
+        >
+          <img
+            src="https://fazier.com/api/v1//public/badges/launch_badges.svg?badge_type=featured&theme=light"
+            width={250}
+            alt="Fazier badge"
+          />
+        </a>
       </div>
     </footer>
   )

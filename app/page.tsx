@@ -15,22 +15,5 @@ export default async function Home() {
   }
 
   // Show hero section for non-authenticated users
-  return (
-    <>
-      <HeroSection />
-      <a
-        href="https://fazier.com/launches/seekter.co"
-        target="_blank"
-        rel="noopener noreferrer"
-        className="fixed bottom-4 right-4 z-50"
-        aria-label="Featured on Fazier"
-      >
-        <img
-          src="https://fazier.com/api/v1//public/badges/launch_badges.svg?badge_type=featured&theme=light"
-          width={250}
-          alt="Fazier badge"
-        />
-      </a>
-    </>
-  )
+  return <HeroSection />
 }
