@@ -13,6 +13,7 @@ import {
   DollarSign,
   Ban,
   FileText,
+  ListChecks,
 } from "lucide-react"
 import {
   Sidebar,
@@ -69,6 +70,11 @@ const adminNav = [
     title: "Blog Posts",
     url: "/backend/blog-posts",
     icon: FileText,
+  },
+  {
+    title: "Lead Pages",
+    url: "/backend/lead-pages",
+    icon: ListChecks,
   },
   {
     title: "Settings",

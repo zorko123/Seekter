@@ -11,6 +11,8 @@ export default function robots(): MetadataRoute.Robots {
         disallow: [
           "/api/",
           "/backend/",
+          "/leads",
+          "/leads/",
           "/settings",
           "/saved-leads",
           "/find-clients",

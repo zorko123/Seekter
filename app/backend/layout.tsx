@@ -37,6 +37,10 @@ const pageHeaders: Record<string, { title: string; subtitle?: string }> = {
     title: "Blog Posts",
     subtitle: "Create and manage blog posts",
   },
+  "/backend/lead-pages": {
+    title: "Lead Pages",
+    subtitle: "Create public opportunity run pages",
+  },
 }
 
 export default function BackendLayout({

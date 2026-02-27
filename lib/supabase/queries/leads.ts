@@ -474,7 +474,7 @@ export async function bulkDeleteLeads(
 }
 
 // Helper functions to transform between DB and app types
-function transformLeadFromDB(dbLead: any): Lead {
+export function transformLeadFromDB(dbLead: any): Lead {
   const base = {
     id: dbLead.id,
     businessName: dbLead.business_name,

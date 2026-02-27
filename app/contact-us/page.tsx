@@ -11,7 +11,7 @@ export default function ContactUsPage() {
   return (
     <>
       <HeroHeader />
-      <main className="min-h-screen bg-background pt-24 pb-16">
+      <main className="min-h-screen bg-background pt-32 pb-16 md:pt-36">
         <div className="mx-auto max-w-2xl px-6 text-center">
           <h1 className="text-3xl font-semibold md:text-4xl">
             Contact us
