@@ -45,7 +45,7 @@ import { SearchableSelect } from "@/components/app/SearchableSelect"
 import { Pagination } from "@/components/app/Pagination"
 import { ConfirmDialog } from "@/components/app/ConfirmDialog"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { searchWebsites } from "@/lib/api/search"
+import { searchWebsites, loadMoreWebsites, type WebsiteContinuation } from "@/lib/api/search"
 import { updateLead, bulkUpdateLeads, bulkDeleteLeads } from "@/lib/api/leads"
 import { saveResultAsLead } from "@/lib/api/search-results"
 import { generateAiInsight, bulkGenerateAiInsights } from "@/lib/api/ai-insights"
@@ -120,6 +120,8 @@ function FindWebsitesContent() {
   const [maxAllowedResults, setMaxAllowedResults] = useState<number | null>(null)
   const [platform, setPlatform] = useState<Platform | "all">("all")
   const [isSearching, setIsSearching] = useState(false)
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const [continuation, setContinuation] = useState<WebsiteContinuation | null>(null)
   const [results, setResults] = useState<WebsiteLead[]>([])
   const [selectedResults, setSelectedResults] = useState<Set<string>>(new Set())
   const [selectedLead, setSelectedLead] = useState<WebsiteLead | null>(null)
@@ -216,8 +218,9 @@ function FindWebsitesContent() {
         platform: platform !== "all" ? platform : undefined,
       }
       // Search for websites (API now handles saving and duplicate filtering)
-      const { results: savedResults, duplicateCount = 0 } = await searchWebsites(criteria)
+      const { results: savedResults, duplicateCount = 0, continuation: nextContinuation } = await searchWebsites(criteria)
       setResults(savedResults as WebsiteLead[])
+      setContinuation(nextContinuation ?? null)
       
       // Update SWR cache
       mutateResults()
@@ -283,6 +286,28 @@ function FindWebsitesContent() {
     }
   }
 
+  const handleLoadMore = async () => {
+    if (!continuation) return
+    setIsLoadingMore(true)
+    const loadingToast = toast.loading("Loading more leads...", { duration: Infinity })
+    try {
+      const { results: moreResults, continuation: nextContinuation } = await loadMoreWebsites(continuation)
+      setResults((prev) => [...prev, ...(moreResults as WebsiteLead[])])
+      setContinuation(nextContinuation)
+      toast.dismiss(loadingToast)
+      showToast(`Added ${moreResults.length} more lead${moreResults.length === 1 ? "" : "s"} (1 scan used)`, "success")
+      await mutateResults()
+    } catch (error: any) {
+      toast.dismiss(loadingToast)
+      if (error?.upgradeRequired) {
+        toast.error(error.message || "Usage limit exceeded. Upgrade for more scans.")
+      } else {
+        showToast(error?.message || "Failed to load more.", "error")
+      }
+    } finally {
+      setIsLoadingMore(false)
+    }
+  }
 
   const handleSaveLead = async (leadId: string) => {
     try {
@@ -573,6 +598,7 @@ function FindWebsitesContent() {
                     <li><strong>City / Location</strong><br />Enter a precise location for more accurate, targeted leads.</li>
                     <li><strong>Max Results</strong><br />The number of leads per scan depends on your plan.</li>
                     <li><strong>Platform / CMS</strong><br />Select &quot;Any&quot; to get the most leads. Choosing a specific platform will return fewer results and is best for pro users targeting a specific tech setup.</li>
+                    <li><strong>Avoid duplicates</strong><br />Don&apos;t scan the same niche + location again in the same billing period. Want more leads? Use <strong>Load more</strong> after your search.</li>
                   </ul>
                 </TooltipContent>
               </Tooltip>
@@ -799,13 +825,43 @@ function FindWebsitesContent() {
                         </Button>
                       </TableCell>
                       <TableCell className="font-medium">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           {lead.businessName}
                           {lead.tags?.includes("duplicate") && (
                             <Badge variant="outline" className="bg-yellow-500/10 text-yellow-600 border-yellow-500/20 text-xs">
                               <AlertCircle className="mr-1 h-3 w-3" />
                               Duplicate
                             </Badge>
+                          )}
+                          {(lead as WebsiteLead).redFlags?.includes("agency_footer") && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Badge variant="outline" className="bg-amber-500/10 text-amber-600 border-amber-500/20 text-xs">
+                                  Agency footer
+                                </Badge>
+                              </TooltipTrigger>
+                              <TooltipContent>Site credits an agency/designer — may be harder to convert</TooltipContent>
+                            </Tooltip>
+                          )}
+                          {((lead as WebsiteLead).redFlags?.includes("may_need_update") || (lead as WebsiteLead).redFlags?.includes("outdated_copyright")) && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-xs">
+                                  May need update
+                                </Badge>
+                              </TooltipTrigger>
+                              <TooltipContent>Older site—could be a good fit for redesign or refresh outreach</TooltipContent>
+                            </Tooltip>
+                          )}
+                          {(lead as WebsiteLead).redFlags?.includes("might_be_fresh") && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Badge variant="outline" className="bg-slate-500/10 text-slate-600 border-slate-500/20 text-xs">
+                                  Might be fresh
+                                </Badge>
+                              </TooltipTrigger>
+                              <TooltipContent>Copyright suggests recently updated—may be less urgent for redesign</TooltipContent>
+                            </Tooltip>
                           )}
                         </div>
                         <div className="text-xs text-muted-foreground">
@@ -970,6 +1026,20 @@ function FindWebsitesContent() {
                   setCurrentPage(1)
                 }}
               />
+            </div>
+          )}
+          {continuation && results.length > 0 && (
+            <div className="border-t px-6 py-4 flex justify-center">
+              <Button variant="outline" onClick={handleLoadMore} disabled={isLoadingMore}>
+                {isLoadingMore ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Loading...
+                  </>
+                ) : (
+                  "Load more (uses 1 scan)"
+                )}
+              </Button>
             </div>
           )}
         </Card>

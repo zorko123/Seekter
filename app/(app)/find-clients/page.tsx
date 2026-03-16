@@ -44,7 +44,7 @@ import { SavedSearches } from "@/components/app/SavedSearches"
 import { Pagination } from "@/components/app/Pagination"
 import { ConfirmDialog } from "@/components/app/ConfirmDialog"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { searchClients } from "@/lib/api/search"
+import { searchClients, loadMoreClients, type ClientContinuation } from "@/lib/api/search"
 import { updateLead, bulkUpdateLeads, bulkDeleteLeads } from "@/lib/api/leads"
 import { saveResultAsLead } from "@/lib/api/search-results"
 import { generateAiInsight, bulkGenerateAiInsights } from "@/lib/api/ai-insights"
@@ -87,6 +87,8 @@ function FindClientsContent() {
   const [maxAllowedResults, setMaxAllowedResults] = useState<number | null>(null)
   const [onlinePresence, setOnlinePresence] = useState<string>("all")
   const [isSearching, setIsSearching] = useState(false)
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const [continuation, setContinuation] = useState<ClientContinuation | null>(null)
   const [results, setResults] = useState<ClientLead[]>([])
   const [selectedResults, setSelectedResults] = useState<Set<string>>(new Set())
   const [selectedLead, setSelectedLead] = useState<ClientLead | null>(null)
@@ -190,8 +192,9 @@ function FindClientsContent() {
         onlinePresence: onlinePresence !== "all" ? onlinePresence : undefined,
       }
       // Search for clients (API now handles saving and duplicate filtering)
-      const { results: savedResults, duplicateCount = 0 } = await searchClients(criteria)
+      const { results: savedResults, duplicateCount = 0, continuation: nextContinuation } = await searchClients(criteria)
       setResults(savedResults as ClientLead[])
+      setContinuation(nextContinuation ?? null)
       
       // Update SWR cache
       mutateResults()
@@ -257,6 +260,28 @@ function FindClientsContent() {
     }
   }
 
+  const handleLoadMore = async () => {
+    if (!continuation) return
+    setIsLoadingMore(true)
+    const loadingToast = toast.loading("Loading more leads...", { duration: Infinity })
+    try {
+      const { results: moreResults, continuation: nextContinuation } = await loadMoreClients(continuation)
+      setResults((prev) => [...prev, ...(moreResults as ClientLead[])])
+      setContinuation(nextContinuation)
+      toast.dismiss(loadingToast)
+      showToast(`Added ${moreResults.length} more lead${moreResults.length === 1 ? "" : "s"} (1 scan used)`, "success")
+      await mutateResults()
+    } catch (error: any) {
+      toast.dismiss(loadingToast)
+      if (error?.upgradeRequired) {
+        toast.error(error.message || "Usage limit exceeded. Upgrade for more scans.")
+      } else {
+        showToast(error?.message || "Failed to load more.", "error")
+      }
+    } finally {
+      setIsLoadingMore(false)
+    }
+  }
 
   const handleSaveLead = async (leadId: string) => {
     try {
@@ -547,6 +572,7 @@ function FindClientsContent() {
                     <li><strong>City / Location</strong><br />Enter a precise location for more accurate, targeted leads.</li>
                     <li><strong>Max Results</strong><br />The number of leads per scan depends on your plan.</li>
                     <li><strong>Online Presence</strong><br />Set to &quot;Any&quot; for full max results per scan; filtering by presence returns fewer leads.</li>
+                    <li><strong>Avoid duplicates</strong><br />Don&apos;t scan the same niche + location again in the same billing period. Want more leads? Use <strong>Load more</strong> after your search.</li>
                   </ul>
                 </TooltipContent>
               </Tooltip>
@@ -918,6 +944,20 @@ function FindClientsContent() {
                   setCurrentPage(1)
                 }}
               />
+            </div>
+          )}
+          {continuation && results.length > 0 && (
+            <div className="border-t px-6 py-4 flex justify-center">
+              <Button variant="outline" onClick={handleLoadMore} disabled={isLoadingMore}>
+                {isLoadingMore ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Loading...
+                  </>
+                ) : (
+                  "Load more (uses 1 scan)"
+                )}
+              </Button>
             </div>
           )}
         </Card>

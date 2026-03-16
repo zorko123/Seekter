@@ -14,6 +14,7 @@ import {
   Ban,
   FileText,
   ListChecks,
+  ClipboardList,
 } from "lucide-react"
 import {
   Sidebar,
@@ -60,6 +61,11 @@ const adminNav = [
     title: "Affiliates",
     url: "/backend/affiliates",
     icon: UserPlus,
+  },
+  {
+    title: "Applications",
+    url: "/backend/applications",
+    icon: ClipboardList,
   },
   {
     title: "Monetization Hub",

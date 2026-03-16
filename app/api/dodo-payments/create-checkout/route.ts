@@ -30,6 +30,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Missing planId or interval" }, { status: 400 })
     }
 
+    if (planId === "early_adopter" && process.env.NEXT_PUBLIC_EARLY_ADOPTER_SIGNUPS_OPEN === "false") {
+      return NextResponse.json(
+        { error: "Early Adopter plan is not available for new signups at this time." },
+        { status: 400 }
+      )
+    }
+
     const productId = getDodoProductId(planId, interval)
 
     const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 
@@ -54,7 +61,7 @@ export async function POST(request: NextRequest) {
       metadata.discount_code = discountCode.trim()
     }
 
-    // Create checkout session
+    // Create checkout session (pass discount_code so Dodo pre-applies it and shows correct price)
     const checkoutSession = await dodoPayments.checkoutSessions.create({
       product_cart: [
         {
@@ -64,8 +71,7 @@ export async function POST(request: NextRequest) {
       ],
       return_url: returnUrl,
       metadata,
-      // If Dodo Payments supports discount codes directly in checkout, add it here
-      // discount_code: discountCode?.trim() || undefined,
+      ...(discountCode?.trim() ? { discount_code: discountCode.trim() } : {}),
     })
 
     if (!checkoutSession || !checkoutSession.session_id) {

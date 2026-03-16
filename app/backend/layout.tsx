@@ -29,6 +29,10 @@ const pageHeaders: Record<string, { title: string; subtitle?: string }> = {
     title: "Affiliates",
     subtitle: "Manage affiliate program and referrals",
   },
+  "/backend/applications": {
+    title: "Applications",
+    subtitle: "Refer & Earn and Share & Get Rewarded submissions",
+  },
   "/backend/monetization-hub": {
     title: "Monetization Hub",
     subtitle: "Manage monetization articles for users",

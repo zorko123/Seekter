@@ -1,6 +1,6 @@
 import { PlanLimits, TRIAL_LIMITS, PLANS } from "./plans"
 
-export type SubscriptionType = "trial" | "starter" | "growth" | "business"
+export type SubscriptionType = "trial" | "early_adopter" | "starter" | "growth" | "business"
 
 export interface UsageLimits extends PlanLimits {
   subscriptionType: SubscriptionType
@@ -13,7 +13,7 @@ export function getUsageLimits(
   // Handle legacy "trial" type - treat as starter
   const actualType = subscriptionType === "trial" ? "starter" : subscriptionType
   
-  // For Starter plan, check if still in trial period (7-day trial with credit card)
+  // For Starter plan, check if still in trial period (3-day trial with credit card)
   // If trial_end_date exists and is in the future, apply trial limits (2/2 scans, 20/20 leads, 5 AI insights)
   if (actualType === "starter" && trialEndDate) {
     const trialEnd = new Date(trialEndDate)

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { requireAuthServer, getErrorStatus } from "@/lib/auth/helpers"
 import { createServerClient } from "@/lib/supabase/server"
 import { saveSearchRun } from "@/lib/supabase/queries/search-runs"
-import { searchWebsitesGoogle, getRejectedLeadsBuffer, clearRejectedLeadsBuffer } from "@/lib/services/website-search"
+import { searchWebsitesGoogle, searchWebsitesGoogleOnePage, getRejectedLeadsBuffer, clearRejectedLeadsBuffer } from "@/lib/services/website-search"
 import { NoLeadsFoundError } from "@/lib/services/client-search"
 import { getUserSettings } from "@/lib/supabase/queries/settings"
 import { checkCanPerformAction } from "@/lib/subscription/check"
@@ -15,7 +15,7 @@ interface SearchResult {
   rejectedLeads: any[]
 }
 
-async function searchWebsites(criteria: SearchCriteria, aiModel?: string, maxApiCallsPerScan?: number | null): Promise<SearchResult & { apiCallsUsed: number }> {
+async function searchWebsites(criteria: SearchCriteria, aiModel?: string, maxApiCallsPerScan?: number | null): Promise<SearchResult & { apiCallsUsed: number; nextStart: number | null }> {
   const googleApiKey = process.env.NEXT_PUBLIC_GOOGLE_SEARCH_API_KEY
   const googleEngineId = process.env.NEXT_PUBLIC_GOOGLE_SEARCH_ENGINE_ID
   const openaiApiKey = process.env.OPENAI_API_KEY
@@ -25,7 +25,7 @@ async function searchWebsites(criteria: SearchCriteria, aiModel?: string, maxApi
   }
 
   try {
-    const { results, apiCallsUsed } = await searchWebsitesGoogle(criteria, {
+    const { results, apiCallsUsed, nextStart } = await searchWebsitesGoogle(criteria, {
       apiKey: googleApiKey,
       engineId: googleEngineId,
       openaiApiKey,
@@ -33,7 +33,7 @@ async function searchWebsites(criteria: SearchCriteria, aiModel?: string, maxApi
       maxApiCallsPerScan: maxApiCallsPerScan || undefined,
     })
     const rejectedLeads = getRejectedLeadsBuffer()
-    return { results, rejectedLeads, apiCallsUsed }
+    return { results, rejectedLeads, apiCallsUsed, nextStart }
   } catch (error: any) {
     if (error instanceof NoLeadsFoundError || error.name === "NoLeadsFoundError") {
       throw error
@@ -99,6 +99,7 @@ export async function POST(request: NextRequest) {
     let searchCriteria = { ...criteria }
     let remainingApiCalls = maxApiCallsPerScan || 10 // Track remaining API calls available (respect plan limit)
     let hasMoreResults = true
+    let lastNextStart: number | null = null
 
     // Loop until we have enough non-duplicate leads or hit limits
     let consecutiveDuplicateSearches = 0
@@ -113,7 +114,8 @@ export async function POST(request: NextRequest) {
       const apiCallsForThisSearch = remainingApiCalls
 
       // Perform search with AI filtering (uses up to apiCallsForThisSearch calls to get remainingNeeded leads)
-      const { results, rejectedLeads, apiCallsUsed } = await searchWebsites(searchCriteria, aiModel, apiCallsForThisSearch)
+      const { results, rejectedLeads, apiCallsUsed, nextStart } = await searchWebsites(searchCriteria, aiModel, apiCallsForThisSearch)
+      if (nextStart != null) lastNextStart = nextStart
       
       // Deduct actual API calls used from remaining budget
       remainingApiCalls -= apiCallsUsed
@@ -249,7 +251,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ 
       results: allSavedLeads,
       rejectedCount: totalRejectedLeads.length,
-      duplicateCount: totalDuplicateCount
+      duplicateCount: totalDuplicateCount,
+      continuation: lastNextStart != null ? { criteria, start: lastNextStart } : null,
     })
   } catch (error: any) {
     console.error("Search websites error:", error)

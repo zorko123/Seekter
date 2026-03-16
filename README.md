@@ -10,10 +10,16 @@ Create a `.env.local` file in the root directory with the following:
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://gyxrimynoaffemanewdj.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd5eHJpbXlub2FmZmVtYW5ld2RqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjcwNDM3NjIsImV4cCI6MjA4MjYxOTc2Mn0.Zcz6-UaCoPNaogm2Abw4ZMb0iMyiU4i9jSPYiV1HX5k
+NEXT_PUBLIC_SUPABASE_ANON_KEY=...
 NEXT_PUBLIC_MAILERLITE_ACCOUNT_ID=your_account_id
 NEXT_PUBLIC_MAILERLITE_FORM_ID=your_form_id
 ```
+
+**Early Adopter plan (optional):**
+
+- `NEXT_PUBLIC_EARLY_ADOPTER_SIGNUPS_OPEN` — Set to `"false"` to hide the Early Adopter plan from pricing and block new signups/change-plan to Early Adopter. Omit or set to `"true"` to allow it.
+- `DODO_PRODUCT_EARLY_ADOPTER_MONTHLY` — Dodo product ID for $10.99/month Early Adopter (create the product in Dodo and set this).
+- `DODO_PRODUCT_EARLY_ADOPTER_YEARLY` — Dodo product ID for $109.99/year Early Adopter (create the product in Dodo and set this).
 
 ### Installation
 

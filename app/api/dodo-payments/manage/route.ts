@@ -141,23 +141,34 @@ export async function POST(request: NextRequest) {
 
     // Cancel subscription
     if (cancelImmediately) {
-      // Cancel immediately
       await dodoPayments.subscriptions.update(profile.dodo_subscription_id, {
         status: "cancelled",
       })
     } else {
-      // Cancel at end of billing period
       await dodoPayments.subscriptions.update(profile.dodo_subscription_id, {
         cancel_at_next_billing_date: true,
       })
     }
 
-    // Update database
+    // Update database.
+    // IMPORTANT: DB check constraint does NOT allow a native \"scheduled_for_cancellation\" status.
+    // We keep subscription_status = \"active\" and use cancellation_scheduled_at to represent
+    // \"scheduled for cancellation\" at the application layer.
+    let dbUpdate: { subscription_status: string; cancellation_scheduled_at?: string | null } = {
+      subscription_status: cancelImmediately ? "cancelled" : "active",
+      ...(cancelImmediately && { cancellation_scheduled_at: null }),
+    }
+    if (!cancelImmediately) {
+      try {
+        const sub = await dodoPayments.subscriptions.retrieve(profile.dodo_subscription_id)
+        const at = (sub as { next_billing_date?: string }).next_billing_date ?? (sub as { cancellation_date?: string }).cancellation_date
+        if (at) dbUpdate.cancellation_scheduled_at = at
+      } catch (_) {}
+    }
+
     await adminSupabase
       .from("user_profiles")
-      .update({
-        subscription_status: cancelImmediately ? "cancelled" : "active", // Still active until period ends
-      })
+      .update(dbUpdate)
       .eq("user_id", user.id)
 
     return NextResponse.json({

@@ -88,7 +88,7 @@ export async function GET(
     const { data: userProfiles, error: profilesError } = await supabase
       .from("user_profiles")
       .select("user_id, subscription_status, subscription_type")
-      .in("subscription_type", ["starter", "growth", "business"]) // Only paid subscriptions
+      .in("subscription_type", ["early_adopter", "starter", "growth", "business"]) // Paid subscriptions including Early Adopter
 
     if (profilesError) {
       console.error("Error fetching user profiles:", profilesError)

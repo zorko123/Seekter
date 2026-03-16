@@ -18,7 +18,7 @@ export async function hasActiveSubscription(userId: string): Promise<boolean> {
   // Get user profile
   const { data: profile } = await supabase
     .from("user_profiles")
-    .select("is_admin, subscription_type, subscription_status, dodo_subscription_id, dodo_customer_id, billing_interval, usage_reset_date, trial_end_date")
+    .select("is_admin, subscription_type, subscription_status, dodo_subscription_id, dodo_customer_id, billing_interval, usage_reset_date, trial_end_date, cancellation_scheduled_at")
     .eq("user_id", userId)
     .single()
 
@@ -35,6 +35,16 @@ export async function hasActiveSubscription(userId: string): Promise<boolean> {
   // No free trials without credit card - users must go through checkout first
   if (!profile.dodo_subscription_id) {
     return false
+  }
+
+  // Scheduled for cancellation = same as active until period end (trial or paid).
+  // We represent this as subscription_status = \"active\" + cancellation_scheduled_at set.
+  if (
+    profile.dodo_subscription_id &&
+    profile.subscription_status === "active" &&
+    profile.cancellation_scheduled_at
+  ) {
+    return true
   }
 
   // Check subscription status from database first (faster, no API call)

@@ -3,6 +3,10 @@
     {
       "path": "/api/outreach/check-followups",
       "schedule": "0 2 * * *"
+    },
+    {
+      "path": "/api/cron/apply-scheduled-downgrades",
+      "schedule": "0 * * * *"
     }
   ]
 }

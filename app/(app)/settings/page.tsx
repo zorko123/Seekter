@@ -228,8 +228,8 @@ function SettingsContent() {
       if (isAdmin) {
         // Admin: use saved value or default to 20
         setDefaultMaxResults(settings.defaultMaxResults || 20)
-      } else if (subscriptionType === "starter") {
-        // Starter: use saved value or default to 10 (max 10)
+      } else if (subscriptionType === "starter" || subscriptionType === "early_adopter") {
+        // Starter / Early Adopter: use saved value or default to 10 (max 10)
         const maxAllowed = 10
         const savedValue = settings.defaultMaxResults || 10
         setDefaultMaxResults(Math.min(maxAllowed, Math.max(1, savedValue)))
@@ -325,7 +325,31 @@ function SettingsContent() {
     const success = searchParams.get("success")
     const subscriptionId = searchParams.get("subscription_id")
     const status = searchParams.get("status")
+    const reactivated = searchParams.get("reactivated")
     const onHold = searchParams.get("on_hold")
+    const paymentUpdated = searchParams.get("payment_updated")
+
+    // Handle return from Dodo portal (payment method updated) – refetch subscription; if active, show success and redirect to app
+    if (paymentUpdated === "1" && !successHandledRef.current) {
+      successHandledRef.current = true
+      if (typeof window !== "undefined") {
+        window.history.replaceState({}, "", "/settings")
+        sessionStorage.removeItem("subscription_loaded")
+        sessionStorage.removeItem("subscription_data")
+        sessionStorage.setItem("subscription_should_reload", "true")
+      }
+      getSubscriptionStatus(true).then((data) => {
+        const sub = data?.subscription
+        if (sub?.status === "active") {
+          showToast("Payment method updated. Your subscription is active – you can use the app again.", "success")
+          setTimeout(() => window.location.replace("/"), 2000)
+        } else {
+          showToast("Payment method updated. If your subscription is now active, you can use the app again.", "success")
+        }
+      }).catch(() => {
+        showToast("Payment method updated. Refreshing your subscription status.", "success")
+      })
+    }
 
     // Handle on_hold redirect
     if (onHold === "true") {
@@ -371,8 +395,8 @@ function SettingsContent() {
             // Non-blocking: analytics only
           }
           
-          // Check if this was a payment method update (status might be active after update)
-          if (status === "active") {
+          // Only show "reactivated" when they had expired/cancelled and came back (success route sets reactivated=1)
+          if (status === "active" && reactivated === "1") {
             showToast("Payment method updated successfully! Your subscription has been reactivated.", "success")
           } else {
             showToast("Subscription activated successfully!", "success")
@@ -397,8 +421,8 @@ function SettingsContent() {
       // Enforce plan-based max results
       let cappedMaxResults = defaultMaxResults
       if (!isAdmin) {
-        if (subscriptionType === "starter") {
-          cappedMaxResults = Math.min(10, Math.max(1, defaultMaxResults)) // Starter: 1-10
+        if (subscriptionType === "starter" || subscriptionType === "early_adopter") {
+          cappedMaxResults = Math.min(10, Math.max(1, defaultMaxResults)) // Starter / Early Adopter: 1-10
         } else if (maxWebsiteResults) {
           // Growth/Business: cap at max (15)
           cappedMaxResults = Math.min(maxWebsiteResults, Math.max(1, defaultMaxResults))
@@ -689,11 +713,16 @@ function SettingsContent() {
     const getPlanBadgeColor = (type: string) => {
       switch (type) {
         case "trial": return "bg-yellow-500"
+        case "early_adopter": return "bg-teal-500/10 text-teal-500 border border-teal-500/20"
         case "starter": return "bg-blue-500"
         case "growth": return "bg-green-500"
         case "business": return "bg-purple-500"
         default: return "bg-gray-500"
       }
+    }
+    const getPlanBadgeLabel = (type: string, planName: string | null) => {
+      if (planName) return planName
+      return type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
     }
 
     return (
@@ -708,7 +737,11 @@ function SettingsContent() {
               <p className="font-medium">
                 {subscription.planName ?? subscription.type ?? "—"}
               </p>
-              {subscription.planName === "Starter (Trial)" && subscription.trialEndDate ? (
+              {subscription.status === "expired" || subscription.status === "cancelled" ? null : subscription.status === "scheduled_for_cancellation" && (subscription as { cancellationScheduledAt?: string | null }).cancellationScheduledAt ? (
+                <p className="text-sm text-muted-foreground">
+                  Cancels on {new Date((subscription as { cancellationScheduledAt: string }).cancellationScheduledAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}
+                </p>
+              ) : subscription.planName === "Starter (Trial)" && subscription.trialEndDate ? (
                 <p className="text-sm text-muted-foreground">
                   Trial ends {new Date(subscription.trialEndDate).toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "numeric" })}
                 </p>
@@ -749,8 +782,15 @@ function SettingsContent() {
                   }`}>
                     {subscription.pendingPlanChange.isUpgrade ? (
                       <>
-                        <span className="font-semibold">Upgraded to {subscription.pendingPlanChange.newPlanName}</span>
-                        {" "}• Active immediately
+                        Will upgrade to <span className="font-semibold">{subscription.pendingPlanChange.newPlanName}</span>
+                        {" "}on{" "}
+                        <span className="font-semibold">
+                          {new Date(subscription.pendingPlanChange.effectiveDate).toLocaleDateString("en-GB", {
+                            day: "numeric",
+                            month: "long",
+                            year: "numeric",
+                          })}
+                        </span>
                       </>
                     ) : subscription.pendingPlanChange.isDowngrade ? (
                       <>
@@ -798,7 +838,7 @@ function SettingsContent() {
                 </Badge>
               ) : subscription.type ? (
                 <Badge className={getPlanBadgeColor(subscription.type)}>
-                  {subscription.type.charAt(0).toUpperCase() + subscription.type.slice(1)}
+                  {getPlanBadgeLabel(subscription.type, subscription.planName ?? null)}
                 </Badge>
               ) : (
                 <Badge className="bg-gray-500">
@@ -907,7 +947,7 @@ function SettingsContent() {
           <Separator />
 
           <div className="flex flex-col gap-2">
-            {subscription.status === "active" && (
+            {(subscription.status === "active" || subscription.status === "scheduled_for_cancellation") && (
               <Button
                 variant="outline"
                 className="w-full"

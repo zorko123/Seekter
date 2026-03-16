@@ -72,9 +72,15 @@ export default function AppLayout({
           const data = await response.json()
           const subscriptionStatus = data.subscription?.status
           const isTrialActive = data.subscription?.isTrialActive === true
+          const isEarlyAdopter = data.subscription?.type === "early_adopter"
 
           // Trial users cannot access Lead Navigation or Monetization Hub
           if (isTrialActive && (pathname === "/lead-navigation" || pathname === "/monetization-hub")) {
+            router.push("/pricing")
+            return
+          }
+          // Early Adopter users cannot access Monetization Hub (upgrade to Starter+)
+          if (isEarlyAdopter && pathname === "/monetization-hub") {
             router.push("/pricing")
             return
           }

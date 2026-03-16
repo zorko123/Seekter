@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
     // Get current usage and admin status
     const { data: profile } = await supabase
       .from("user_profiles")
-      .select("website_scans_used, website_leads_used, client_scans_used, client_leads_used, ai_insights_used, usage_reset_date, billing_interval, is_admin, subscription_status, subscription_type, has_ever_had_paid_subscription, trial_end_date, dodo_subscription_id, last_plan_change_at, pending_downgrade_to, pending_downgrade_interval, pending_billing_interval, created_at")
+      .select("website_scans_used, website_leads_used, client_scans_used, client_leads_used, ai_insights_used, usage_reset_date, billing_interval, is_admin, subscription_status, subscription_type, has_ever_had_paid_subscription, trial_end_date, dodo_subscription_id, last_plan_change_at, pending_downgrade_to, pending_downgrade_interval, pending_billing_interval, pending_upgrade_to, pending_upgrade_interval, created_at, cancellation_scheduled_at")
       .eq("user_id", userId)
       .single()
 
@@ -65,7 +65,7 @@ export async function GET(request: NextRequest) {
       ;(profile as any).usage_reset_date = newResetDate
     }
 
-    // For expired/inactive subscriptions, return 0 usage
+    // For expired/cancelled only – scheduled_for_cancellation keeps access until period end
     const isExpiredOrInactive = profile.subscription_status === "expired" || profile.subscription_status === "cancelled"
     const usage = isExpiredOrInactive
       ? {
@@ -123,9 +123,25 @@ export async function GET(request: NextRequest) {
         const dodoSubscription = await dodoPayments.subscriptions.retrieve(profile.dodo_subscription_id)
         nextBillingDate = dodoSubscription.next_billing_date || null
         
-        // Check for pending downgrade first – only show when it's actually a downgrade from current plan
         const currentPlanForCompare = (profile.subscription_type || status.subscriptionType) as PlanId
-        if (profile.pending_downgrade_to && profile.pending_downgrade_interval && nextBillingDate) {
+        // Pending upgrade (e.g. yearly→yearly scheduled at end of plan)
+        if (profile.pending_upgrade_to && profile.pending_upgrade_interval && nextBillingDate) {
+          const actuallyUpgrade = currentPlanForCompare && isUpgrade(currentPlanForCompare, profile.pending_upgrade_to as PlanId)
+          if (actuallyUpgrade) {
+            const upgradePlanDetails = PLANS[profile.pending_upgrade_to as PlanId]
+            if (upgradePlanDetails) {
+              pendingPlanChange = {
+                newPlanName: upgradePlanDetails.name,
+                effectiveDate: nextBillingDate,
+                isUpgrade: true,
+                isDowngrade: false,
+              }
+              console.log(`Pending upgrade detected: Will upgrade to ${profile.pending_upgrade_to} on ${nextBillingDate}`)
+            }
+          }
+        }
+        // Pending downgrade – only show when it's actually a downgrade from current plan
+        if (!pendingPlanChange && profile.pending_downgrade_to && profile.pending_downgrade_interval && nextBillingDate) {
           const actuallyDowngrade = currentPlanForCompare && isDowngrade(currentPlanForCompare, profile.pending_downgrade_to as PlanId)
           if (actuallyDowngrade) {
             const downgradePlanDetails = PLANS[profile.pending_downgrade_to as PlanId]
@@ -275,7 +291,9 @@ export async function GET(request: NextRequest) {
         isTrialExpired: status.isTrialExpired,
         planName: hasNoSubscription 
           ? null 
-          : finalSubscriptionType === "starter"
+          : finalSubscriptionType === "early_adopter"
+            ? "Early Adopter"
+            : finalSubscriptionType === "starter"
             ? (status.isTrialActive ? "Starter (Trial)" : "Starter")
             : planDetails?.name || (finalSubscriptionType ? finalSubscriptionType.charAt(0).toUpperCase() + finalSubscriptionType.slice(1) : "Unknown"),
         billingInterval: profile.billing_interval || null,
@@ -286,6 +304,7 @@ export async function GET(request: NextRequest) {
         pendingDowngradeTo: profile.pending_downgrade_to || null,
         pendingDowngradeInterval: profile.pending_downgrade_interval || null,
         isNewUser: profile.created_at ? (new Date().getTime() - new Date(profile.created_at).getTime()) < 24 * 60 * 60 * 1000 : false,
+        cancellationScheduledAt: profile.cancellation_scheduled_at ?? null,
       },
       limits: serializeLimits(status.limits),
       usage,

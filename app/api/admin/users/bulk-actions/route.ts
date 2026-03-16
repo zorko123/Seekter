@@ -69,9 +69,9 @@ export async function PATCH(request: NextRequest) {
         )
       }
 
-      if (!["starter", "growth", "business"].includes(planId)) {
+      if (!["early_adopter", "starter", "growth", "business"].includes(planId)) {
         return NextResponse.json(
-          { error: "Invalid planId. Must be starter, growth, or business" },
+          { error: "Invalid planId. Must be early_adopter, starter, growth, or business" },
           { status: 400 }
         )
       }
@@ -83,11 +83,11 @@ export async function PATCH(request: NextRequest) {
         )
       }
 
-      // Calculate trial_end_date for starter plan (7 days from now)
+      // Calculate trial_end_date for starter plan (3 days from now)
       let trialEndDate = null
       if (planId === "starter") {
         const trialEnd = new Date()
-        trialEnd.setDate(trialEnd.getDate() + 7)
+        trialEnd.setDate(trialEnd.getDate() + 3)
         trialEndDate = trialEnd.toISOString()
       }
 

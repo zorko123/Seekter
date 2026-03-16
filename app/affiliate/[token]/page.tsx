@@ -14,6 +14,8 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { DollarSign, Users, TrendingUp } from "lucide-react"
+import { showToast } from "@/lib/utils/toast"
+import { cn } from "@/lib/utils"
 
 interface AffiliateStats {
   name: string
@@ -136,9 +138,49 @@ export default function AffiliateTrackingPage() {
       <div className="max-w-6xl mx-auto space-y-6">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">{stats.name}</h1>
-          <p className="text-muted-foreground mt-2">
-            Affiliate Dashboard • Discount Code: <code className="px-2 py-1 bg-muted rounded text-sm">{stats.discountCode}</code>
+          <p className="text-muted-foreground mt-1">Affiliate Dashboard</p>
+          <p className="text-sm text-muted-foreground mt-4">
+            Share your referral link (homepage with discount applied when they sign up):
           </p>
+          <div className="mt-2 flex flex-wrap items-center gap-x-6 gap-y-2">
+            <span className="text-sm text-muted-foreground">Discount Code:</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (stats.discountCode && navigator.clipboard?.writeText) {
+                  navigator.clipboard.writeText(stats.discountCode)
+                  showToast("Code copied to clipboard", "success")
+                }
+              }}
+              className={cn(
+                "text-sm font-medium text-primary transition-colors",
+                "hover:underline cursor-pointer focus:outline-none focus:underline"
+              )}
+            >
+              {stats.discountCode}
+            </button>
+            <span className="text-sm text-muted-foreground">Share Your Affiliate Link:</span>
+            <button
+              type="button"
+              onClick={() => {
+                const url = typeof window !== "undefined" && token
+                  ? `${window.location.origin}/?affiliate=${encodeURIComponent(token)}`
+                  : ""
+                if (url && navigator.clipboard?.writeText) {
+                  navigator.clipboard.writeText(url)
+                  showToast("Copied to clipboard", "success")
+                }
+              }}
+              className={cn(
+                "text-sm font-medium text-primary transition-colors break-all text-left",
+                "hover:underline cursor-pointer focus:outline-none focus:underline"
+              )}
+            >
+              {typeof window !== "undefined" && token
+                ? `${window.location.origin}/?affiliate=${token}`
+                : "—"}
+            </button>
+          </div>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -293,7 +335,7 @@ export default function AffiliateTrackingPage() {
                         <TableCell>{formatDate(referral.payment_date)}</TableCell>
                         <TableCell>
                           <Badge variant="outline">
-                            {referral.plan_id} ({referral.billing_interval})
+                            {referral.plan_id === "early_adopter" ? "Early Adopter" : referral.plan_id === "starter" ? "Starter" : referral.plan_id === "growth" ? "Growth" : referral.plan_id === "business" ? "Business" : referral.plan_id} ({referral.billing_interval})
                           </Badge>
                         </TableCell>
                         <TableCell>{formatCurrency(referral.amount_display ?? parseFloat(referral.amount_paid.toString()))}</TableCell>

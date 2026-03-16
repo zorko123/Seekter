@@ -639,6 +639,18 @@ export default function AffiliatesPage() {
                                 >
                                   View Referrals
                                 </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() => {
+                                    const url = typeof window !== "undefined" ? `${window.location.origin}/?discount=${encodeURIComponent(affiliate.discountCode)}` : ""
+                                    if (url && navigator.clipboard?.writeText) {
+                                      navigator.clipboard.writeText(url)
+                                      showToast("Homepage link with discount copied", "success")
+                                    }
+                                  }}
+                                >
+                                  <Copy className="mr-2 h-4 w-4" />
+                                  Copy homepage link (with discount)
+                                </DropdownMenuItem>
                                 {affiliate.trackingLink && (
                                   <>
                                     <DropdownMenuItem

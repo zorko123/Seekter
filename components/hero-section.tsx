@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useRef, useEffect } from 'react'
+import React, { useRef, useEffect, Suspense } from 'react'
 import Link from 'next/link'
 import { TextEffect } from '@/components/ui/text-effect'
 import { AnimatedGroup } from '@/components/ui/animated-group'
@@ -19,6 +19,7 @@ import HomePricingSection from './home-pricing-section'
 import CallToActionSection from './call-to-action-section'
 import FooterSection from './footer-section'
 import GradualBlur from './ui/gradual-blur'
+import { HomepageDiscountHandler } from './homepage-discount-handler'
 
 const transitionVariants = {
     item: {
@@ -61,6 +62,9 @@ export default function HeroSection() {
 
     return (
         <>
+            <Suspense fallback={null}>
+                <HomepageDiscountHandler />
+            </Suspense>
             <HeroHeader />
 
             <main className="relative overflow-hidden [--color-primary-foreground:var(--color-white)] [--color-primary:var(--color-green-600)]">

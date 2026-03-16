@@ -320,7 +320,7 @@ async function callPlaywrightWorker(url: string): Promise<TechnologyDetectionRes
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url }),
-      signal: AbortSignal.timeout(45000), // 45s total
+      signal: AbortSignal.timeout(25000), // 25s – fail fast so search can continue with pattern-only
     })
     if (!res.ok) return null
     const data = await res.json()
@@ -331,14 +331,29 @@ async function callPlaywrightWorker(url: string): Promise<TechnologyDetectionRes
   }
 }
 
+/** True when TECH_DETECTION_WORKER_URL points at localhost (local dev). On production (e.g. Render) we never run Playwright locally. */
+function isWorkerUrlLocalhost(): boolean {
+  const base = process.env.TECH_DETECTION_WORKER_URL?.trim() ?? ''
+  if (!base) return true
+  try {
+    const u = new URL(base)
+    return u.hostname === 'localhost' || u.hostname === '127.0.0.1'
+  } catch {
+    return false
+  }
+}
+
 /**
  * Detect technologies using Playwright (slower, with JS execution).
- * Uses remote worker when TECH_DETECTION_WORKER_URL is set (e.g. on Vercel).
+ * Uses remote worker when TECH_DETECTION_WORKER_URL is set (e.g. on Vercel → Render).
+ * Falls back to local Playwright only when worker URL is unset or localhost; on production (Render URL) we never launch a local browser.
  */
 async function detectWithPlaywright(url: string): Promise<TechnologyDetectionResult | null> {
   const workerResult = await callPlaywrightWorker(url)
   if (workerResult) return workerResult
-  // Fall back to local Playwright only when no worker or worker failed
+  if (!isWorkerUrlLocalhost()) {
+    return null
+  }
   let browser: Browser | null = null
   let page: Page | null = null
 

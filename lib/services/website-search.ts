@@ -5,7 +5,7 @@
  * Currently uses mock data - replace with real API integration.
  */
 
-import type { SearchCriteria, WebsiteLead, ScoringBreakdown, ConfidenceTier, AIDecision } from "@/lib/seekter/types"
+import type { SearchCriteria, WebsiteLead, ScoringBreakdown, ConfidenceTier, AIDecision, WebsiteRedFlag } from "@/lib/seekter/types"
 import { NoLeadsFoundError } from "./client-search"
 import { 
   classifyUrl, 
@@ -58,6 +58,56 @@ export function getRejectedLeadsBuffer(): RejectedLead[] {
 
 export function clearRejectedLeadsBuffer(): void {
   rejectedLeadsBuffer = []
+}
+
+/** Penalty only for agency_footer; may_need_update and might_be_fresh are informational (no penalty) */
+const AGENCY_FOOTER_PENALTY = 5
+
+/**
+ * Detect signals from page HTML (footer / body text).
+ * - agency_footer: "designed by", "built by", etc. (may be harder to convert) — applies penalty
+ * - may_need_update: copyright year 2+ years old — good lead for redesign, no penalty
+ * - might_be_fresh: copyright current or last year — recently updated, informational only
+ */
+function detectWebsiteRedFlags(html: string | null): { flags: WebsiteRedFlag[]; penalty: number } {
+  const flags: WebsiteRedFlag[] = []
+  if (!html || html.length < 50) return { flags, penalty: 0 }
+  const lower = html.toLowerCase()
+  const footerLike = lower.slice(-8000)
+  const agencyPatterns = [
+    /designed\s+by\s+/i,
+    /built\s+by\s+/i,
+    /website\s+by\s+/i,
+    /created\s+by\s+/i,
+    /developed\s+by\s+/i,
+    /powered\s+by\s+[\w\s]+(?:agency|studio|design|web)/i,
+    /©\s*\d{4}\s*[-–]\s*[\w\s]+(?:agency|design|studio)/i,
+  ]
+  const hasAgency = agencyPatterns.some((p) => p.test(footerLike) || p.test(lower))
+  if (hasAgency) flags.push("agency_footer")
+
+  const currentYear = new Date().getFullYear()
+  const copyrightYears = lower.match(/©\s*(\d{4})|copyright\s*©?\s*(\d{4})|\(c\)\s*(\d{4})/gi)
+  if (copyrightYears) {
+    let foundYear = false
+    for (const m of copyrightYears) {
+      const yearMatch = m.match(/(\d{4})/)
+      if (yearMatch) {
+        const y = parseInt(yearMatch[1], 10)
+        if (y >= 2000 && y <= currentYear) {
+          foundYear = true
+          if (currentYear - y >= 2) {
+            flags.push("may_need_update")
+          } else {
+            flags.push("might_be_fresh")
+          }
+          break
+        }
+      }
+    }
+  }
+  const penalty = flags.includes("agency_footer") ? AGENCY_FOOTER_PENALTY : 0
+  return { flags: [...new Set(flags)], penalty }
 }
 
 /**
@@ -474,6 +524,12 @@ async function searchWebsitesGooglePage(
         scoringBreakdown.cmsDetected +
         scoringBreakdown.performanceOk +
         scoringBreakdown.aiDecision
+
+      // Red flags (agency footer, outdated copyright) — small score penalty, still show lead
+      const { flags: redFlags, penalty: redFlagPenalty } = detectWebsiteRedFlags(html)
+      if (redFlags.length > 0) {
+        scoringBreakdown.total = Math.max(0, scoringBreakdown.total - redFlagPenalty)
+      }
       
       // STAGE 5: Score-based filtering (reject if < 50)
       if (scoringBreakdown.total < 50) {
@@ -526,6 +582,7 @@ async function searchWebsitesGooglePage(
         confidenceTier,
         scoringBreakdown,
         isRejected: false,
+        redFlags: redFlags.length > 0 ? redFlags : undefined,
       }
       
       console.log(`[Lead Created] ${businessName} (${normalizedDomain}):`, {
@@ -554,7 +611,7 @@ async function searchWebsitesGooglePage(
 export async function searchWebsitesGoogle(
   criteria: SearchCriteria,
   options: WebsiteSearchOptions
-): Promise<{ results: WebsiteLead[]; apiCallsUsed: number }> {
+): Promise<{ results: WebsiteLead[]; apiCallsUsed: number; nextStart: number | null }> {
   // Clear rejected leads buffer for new search
   clearRejectedLeadsBuffer()
 
@@ -615,11 +672,27 @@ export async function searchWebsitesGoogle(
     throw new NoLeadsFoundError(`No leads found after ${reason}. All results were filtered or rejected. Please adjust your search criteria or navigate to lead navigation.`)
   }
 
-  // Return exactly maxResults (or fewer if we ran out)
+  // Return exactly maxResults (or fewer if we ran out); include nextStart for "load more" (no duplicates)
   const finalResults = allResults.slice(0, maxResults)
-  console.log(`[Search] Search complete: returning ${finalResults.length} leads (target was ${maxResults}), used ${apiCallCount} API calls`)
+  const nextStart = hasMore && start <= 100 ? start : null
+  console.log(`[Search] Search complete: returning ${finalResults.length} leads (target was ${maxResults}), used ${apiCallCount} API calls, nextStart: ${nextStart}`)
   
-  return { results: finalResults, apiCallsUsed: apiCallCount }
+  return { results: finalResults, apiCallsUsed: apiCallCount, nextStart }
+}
+
+/**
+ * Fetch one page of website results from a given start index (for "load more").
+ * Uses 1 API call; returns nextStart so the next load-more continues without duplicates.
+ */
+export async function searchWebsitesGoogleOnePage(
+  criteria: SearchCriteria,
+  options: WebsiteSearchOptions,
+  start: number
+): Promise<{ results: WebsiteLead[]; nextStart: number | null; hasMore: boolean }> {
+  clearRejectedLeadsBuffer()
+  const pageResult = await searchWebsitesGooglePage(criteria, options, start, new Set())
+  const nextStart = pageResult.hasMore && start + 10 <= 100 ? start + 10 : null
+  return { results: pageResult.results, nextStart, hasMore: pageResult.hasMore }
 }
 
 /**

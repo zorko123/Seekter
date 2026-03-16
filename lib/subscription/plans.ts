@@ -1,4 +1,4 @@
-export type PlanId = "starter" | "growth" | "business"
+export type PlanId = "early_adopter" | "starter" | "growth" | "business"
 export type BillingInterval = "monthly" | "yearly"
 
 export interface PlanLimits {
@@ -30,6 +30,31 @@ export interface Plan {
 }
 
 export const PLANS: Record<PlanId, Plan> = {
+  early_adopter: {
+    id: "early_adopter",
+    name: "Early Adopter",
+    description: "Limited-time entry tier for early supporters. Lock in this price.",
+    monthlyPrice: 10.99,
+    yearlyPrice: 109.99,
+    features: [
+      "Up to 50 website leads",
+      "Up to 40 client leads",
+      "Up to 50 AI insights",
+      "Email support",
+    ],
+    limits: {
+      websiteScansPerMonth: 5,
+      websiteMaxLeadsPerScan: 10,
+      websiteMaxLeadsPerMonth: 50,
+      websiteMaxApiCallsPerScan: 10,
+      clientScansPerMonth: 4,
+      clientMaxLeadsPerScan: 10,
+      clientMaxLeadsPerMonth: 40,
+      clientMaxApiCallsPerScan: 5,
+      aiInsightsPerMonth: 50
+    },
+    badge: "Limited time"
+  },
   starter: {
     id: "starter",
     name: "Starter",

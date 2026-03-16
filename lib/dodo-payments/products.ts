@@ -4,6 +4,8 @@ import type { PlanId, BillingInterval } from "@/lib/subscription/plans"
 // and can leak .env.local values into production. On Vercel set DODO_PRODUCT_* (no NEXT_PUBLIC_).
 function getProductIdMap(): Record<string, string> {
   return {
+    "early_adopter_monthly": process.env.DODO_PRODUCT_EARLY_ADOPTER_MONTHLY ?? "",
+    "early_adopter_yearly": process.env.DODO_PRODUCT_EARLY_ADOPTER_YEARLY ?? "",
     "starter_monthly": process.env.DODO_PRODUCT_STARTER_MONTHLY ?? "",
     "starter_yearly": process.env.DODO_PRODUCT_STARTER_YEARLY ?? "",
     "growth_monthly": process.env.DODO_PRODUCT_GROWTH_MONTHLY ?? "",
@@ -39,7 +41,9 @@ export function getPlanFromProductId(
   const entries = Object.entries(productMap) as [string, string][]
   for (const [key, id] of entries) {
     if (id && id === productId) {
-      const [planId, interval] = key.split("_") as [PlanId, BillingInterval]
+      const parts = key.split("_")
+      const interval = parts.pop() as BillingInterval
+      const planId = parts.join("_") as PlanId
       return { planId, interval }
     }
   }

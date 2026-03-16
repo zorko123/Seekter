@@ -8,10 +8,12 @@ export interface User {
   createdAt: string
   lastSignInAt?: string | null
   subscription?: string // "trial", "monthly", or "yearly"
-  package?: string // "starter", "growth", "business", or "Basic"
-  status?: "active" | "on_hold" | "cancelled" | "expired" | "pending" | "inactive" | "invited" | "suspended"
+  package?: string // "starter", "growth", "business", "Scheduled for cancellation", etc.
+  status?: "active" | "on_hold" | "cancelled" | "expired" | "pending" | "scheduled_for_cancellation" | "inactive" | "invited" | "suspended"
   subscriptionType?: string
   billingInterval?: string | null
+  cancellationScheduledAt?: string | null
+  nextBillingDate?: string | null
 }
 
 export async function getAllUsers() {
@@ -111,6 +113,20 @@ export async function suspendUser(userId: string) {
   if (!response.ok) {
     const error = await response.json()
     throw new Error(error.error || "Failed to suspend user")
+  }
+
+  return response.json()
+}
+
+export async function resumeUser(userId: string) {
+  const response = await fetch(`${API_BASE}/admin/users/${userId}/resume`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+  })
+
+  if (!response.ok) {
+    const error = await response.json()
+    throw new Error(error.error || "Failed to resume user")
   }
 
   return response.json()

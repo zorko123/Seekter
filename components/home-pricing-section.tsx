@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { PLANS, type BillingInterval } from '@/lib/subscription/plans'
+import { PLANS, type PlanId, type BillingInterval } from '@/lib/subscription/plans'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -16,7 +16,7 @@ export default function HomePricingSection() {
 
   return (
     <section id="pricing" className="bg-background py-16 md:py-32">
-      <ScrollReveal className="mx-auto max-w-6xl px-6">
+      <ScrollReveal className="mx-auto max-w-7xl px-6">
         <TextEffect
           as="h2"
           per="word"
@@ -53,8 +53,10 @@ export default function HomePricingSection() {
           </span>
         </div>
 
-        <div className="mt-14 grid gap-6 md:mt-16 md:grid-cols-3">
-          {Object.values(PLANS).map((plan) => {
+        <div className="mt-14 grid gap-6 md:mt-16 md:grid-cols-3 lg:grid-cols-4 w-full">
+          {(Object.values(PLANS) as Array<{ id: PlanId; name: string; description: string; monthlyPrice: number; yearlyPrice: number; features: string[]; badge?: string }>)
+            .filter((plan) => plan.id !== "early_adopter" || process.env.NEXT_PUBLIC_EARLY_ADOPTER_SIGNUPS_OPEN !== "false")
+            .map((plan) => {
             const price = billingInterval === 'monthly' ? plan.monthlyPrice : plan.yearlyPrice
             const isPopular = plan.badge === 'Best value'
 
@@ -66,7 +68,7 @@ export default function HomePricingSection() {
                   isPopular && 'scale-105 border-primary shadow-lg'
                 )}
               >
-                {isPopular && (
+                {plan.badge && (
                   <div className="absolute -top-4 left-1/2 -translate-x-1/2">
                     <Badge className="bg-primary">{plan.badge}</Badge>
                   </div>
@@ -75,8 +77,8 @@ export default function HomePricingSection() {
                   <CardTitle className="text-2xl">{plan.name}</CardTitle>
                   <CardDescription>{plan.description}</CardDescription>
                   <div className="mt-4">
-                    <span className="text-4xl font-bold">${price}</span>
-                    <span className="text-muted-foreground">
+                    <span className="text-xl font-bold">${price}</span>
+                    <span className="text-muted-foreground text-sm">
                       /{billingInterval === 'monthly' ? 'month' : 'year'}
                     </span>
                   </div>
@@ -97,14 +99,9 @@ export default function HomePricingSection() {
                   </ul>
                   <Button className="w-full bg-primary hover:bg-primary/90" asChild>
                     <Link href="/sign-up">
-                      {plan.id === 'starter' ? 'Start Free Trial' : 'Get Started'}
+                      Get Started
                     </Link>
                   </Button>
-                  {plan.id === 'starter' && (
-                    <p className="text-center text-xs text-muted-foreground">
-                      7-day free trial • Payment method required • Cancel anytime
-                    </p>
-                  )}
                 </CardContent>
               </Card>
             )

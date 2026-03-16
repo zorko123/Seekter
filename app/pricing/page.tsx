@@ -20,6 +20,10 @@ function PricingContent() {
   const [billingInterval, setBillingInterval] = useState<BillingInterval>("monthly")
   const [loadingPlan, setLoadingPlan] = useState<PlanId | null>(null)
   const [discountCode, setDiscountCode] = useState<string | null>(null)
+  const [discountValidation, setDiscountValidation] = useState<{
+    valid: boolean
+    discount?: { type: "percentage" | "flat" | "flat_per_unit"; amount: number }
+  } | null>(null)
   const [currentSubscription, setCurrentSubscription] = useState<{
     planId: PlanId | null
     interval: BillingInterval | null
@@ -29,6 +33,7 @@ function PricingContent() {
     isNewUser: boolean
     isOnTrial: boolean
     isTrialExpired: boolean
+    status: string | null
   } | null>(null)
   const [loadingSubscription, setLoadingSubscription] = useState(true)
   const [cancellingDowngrade, setCancellingDowngrade] = useState(false)
@@ -54,6 +59,7 @@ function PricingContent() {
             isNewUser: data.subscription?.isNewUser || false,
             isOnTrial: data.subscription?.isTrialActive || false,
             isTrialExpired: data.subscription?.isTrialExpired || false,
+            status: data.subscription?.status ?? null,
           })
         }
       } catch (error) {
@@ -78,8 +84,10 @@ function PricingContent() {
       })
 
       if (!response.ok) {
-        const data = await response.json()
-        throw new Error(data.error || "Failed to cancel downgrade")
+        const contentType = response.headers.get("content-type")
+        const isJson = contentType?.includes("application/json")
+        const data = isJson ? await response.json() : {}
+        throw new Error(data.error || response.statusText || "Failed to cancel downgrade")
       }
 
       showToast("Downgrade cancelled successfully", "success")
@@ -124,24 +132,64 @@ function PricingContent() {
       window.history.replaceState({}, "", "/pricing")
     }
 
-    // Check for discount code from affiliate link or URL parameter
+    // Discount only for first-time signup; when they have an active subscription (change-plan) we don't show or use it
     const codeFromUrl = searchParams.get("discount") || searchParams.get("code")
-    if (codeFromUrl) {
+    const isInactive =
+      currentSubscription?.status === "expired" || currentSubscription?.status === "cancelled"
+    const hasActiveSubscription =
+      !isInactive && !!(currentSubscription?.planId && currentSubscription.planId !== null)
+
+    if (hasActiveSubscription) {
+      setDiscountCode(null)
+      setDiscountValidation(null)
+      if (typeof window !== "undefined") sessionStorage.removeItem("affiliate_discount_code")
+    } else if (codeFromUrl) {
       setDiscountCode(codeFromUrl)
-      // Store in sessionStorage so it persists across navigation
       if (typeof window !== "undefined") {
         sessionStorage.setItem("affiliate_discount_code", codeFromUrl)
       }
-    } else {
-      // Check sessionStorage for previously stored discount code
-      if (typeof window !== "undefined") {
-        const storedCode = sessionStorage.getItem("affiliate_discount_code")
-        if (storedCode) {
-          setDiscountCode(storedCode)
+    } else if (typeof window !== "undefined") {
+      const storedCode = sessionStorage.getItem("affiliate_discount_code")
+      if (storedCode) setDiscountCode(storedCode)
+    }
+  }, [searchParams, currentSubscription?.planId, currentSubscription?.status])
+
+  // Validate discount code when set (for showing "price with code" on cards)
+  useEffect(() => {
+    if (!discountCode?.trim()) {
+      setDiscountValidation(null)
+      return
+    }
+    let cancelled = false
+    const run = async () => {
+      try {
+        const res = await fetch(`/api/discount/validate?code=${encodeURIComponent(discountCode.trim())}`)
+        const data = await res.json()
+        if (!cancelled) {
+          setDiscountValidation(
+            data.valid && data.discount
+              ? { valid: true, discount: data.discount }
+              : { valid: false }
+          )
         }
+      } catch {
+        if (!cancelled) setDiscountValidation({ valid: false })
       }
     }
-  }, [searchParams])
+    run()
+    return () => {
+      cancelled = true
+    }
+  }, [discountCode])
+
+  // Compute discounted price for display (percentage: basis points; flat: cents)
+  const getDiscountedPrice = (originalPrice: number): number | null => {
+    if (!discountValidation?.valid || !discountValidation.discount) return null
+    const { type, amount } = discountValidation.discount
+    if (type === "percentage") return Math.max(0, originalPrice * (1 - amount / 10000))
+    if (type === "flat" || type === "flat_per_unit") return Math.max(0, originalPrice - amount / 100)
+    return null
+  }
 
   const handleUpgradeFromTrial = async (planId: PlanId, interval: BillingInterval) => {
     if (!user) {
@@ -197,10 +245,13 @@ function PricingContent() {
       return
     }
 
-    // Check if user already has a subscription (has a planId and it's not null)
-    const hasExistingSubscription = !!(currentSubscription?.planId && currentSubscription.planId !== null)
+    // Inactive (expired/cancelled) = must use checkout, not change-plan
+    const isSubscriptionInactive =
+      currentSubscription?.status === "expired" || currentSubscription?.status === "cancelled"
+    const hasExistingSubscription =
+      !isSubscriptionInactive && !!(currentSubscription?.planId && currentSubscription.planId !== null)
 
-    // If user has existing subscription, check if it's an upgrade or downgrade
+    // If user has existing active subscription, check if it's an upgrade or downgrade
     if (hasExistingSubscription && currentSubscription?.planId) {
       const planUpgrade = isUpgrade(currentSubscription.planId, planId)
       const planDowngrade = isDowngrade(currentSubscription.planId, planId)
@@ -243,6 +294,21 @@ function PricingContent() {
           }
 
           if (!response.ok) {
+            const inactiveErr = data?.code === "INACTIVE_SUBSCRIPTION_PLAN_CHANGE_NOT_SUPPORTED" ||
+              (data?.error && /inactive.*subscription|plan change.*not supported/i.test(String(data.error)))
+            if (inactiveErr) {
+              showToast("Your subscription is inactive. Redirecting to checkout...", "info")
+              const checkoutRes = await fetch("/api/dodo-payments/create-checkout", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ planId, interval: billingInterval, discountCode: discountCode || undefined }),
+              })
+              const checkoutData = await checkoutRes.json()
+              if (checkoutRes.ok && checkoutData?.url) {
+                window.location.href = checkoutData.url
+                return
+              }
+            }
             throw new Error(data.error || "Failed to change plan")
           }
 
@@ -296,6 +362,21 @@ function PricingContent() {
           }
 
           if (!response.ok) {
+            const inactiveErr = data?.code === "INACTIVE_SUBSCRIPTION_PLAN_CHANGE_NOT_SUPPORTED" ||
+              (data?.error && /inactive.*subscription|plan change.*not supported/i.test(String(data.error)))
+            if (inactiveErr) {
+              showToast("Your subscription is inactive. Redirecting to checkout...", "info")
+              const checkoutRes = await fetch("/api/dodo-payments/create-checkout", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ planId, interval: billingInterval, discountCode: discountCode || undefined }),
+              })
+              const checkoutData = await checkoutRes.json()
+              if (checkoutRes.ok && checkoutData?.url) {
+                window.location.href = checkoutData.url
+                return
+              }
+            }
             throw new Error(data.error || "Failed to change plan")
           }
 
@@ -408,7 +489,7 @@ function PricingContent() {
       }
     }
 
-    // New subscription - create checkout (Starter includes 7-day trial in Dodo)
+    // New subscription - create checkout (Starter includes 3-day trial in Dodo)
     setLoadingPlan(planId)
     try {
       const response = await fetch("/api/dodo-payments/create-checkout", {
@@ -442,9 +523,12 @@ function PricingContent() {
     }
   }
 
+  const isInactive =
+    currentSubscription?.status === "expired" || currentSubscription?.status === "cancelled"
+
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4">
-      <div className="w-full max-w-6xl space-y-8">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-background px-6 py-8">
+      <div className="w-full max-w-7xl space-y-8">
         <div className="text-center space-y-2">
           <h1 className="text-4xl font-bold">Choose Your Plan</h1>
         </div>
@@ -484,10 +568,13 @@ function PricingContent() {
           </div>
         )}
 
-        {/* Pricing Cards */}
-        <div className="grid gap-6 md:grid-cols-3 mt-16">
-          {Object.values(PLANS).map((plan) => {
+        {/* Pricing Cards - slightly wider grid, smaller price font for 4 cards */}
+        <div className="grid gap-6 md:grid-cols-3 lg:grid-cols-4 mt-16">
+          {Object.values(PLANS)
+            .filter((plan) => plan.id !== "early_adopter" || process.env.NEXT_PUBLIC_EARLY_ADOPTER_SIGNUPS_OPEN !== "false")
+            .map((plan) => {
             const price = billingInterval === "monthly" ? plan.monthlyPrice : plan.yearlyPrice
+            const discountedPrice = getDiscountedPrice(price)
             const isPopular = plan.badge === "Best value"
 
             return (
@@ -498,7 +585,7 @@ function PricingContent() {
                   isPopular && "border-primary shadow-lg scale-105"
                 )}
               >
-                {isPopular && (
+                {plan.badge && (
                   <div className="absolute -top-4 left-1/2 -translate-x-1/2">
                     <Badge className="bg-primary">{plan.badge}</Badge>
                   </div>
@@ -507,12 +594,26 @@ function PricingContent() {
                   <CardTitle className="text-2xl">{plan.name}</CardTitle>
                   <CardDescription>{plan.description}</CardDescription>
                   <div className="mt-4">
-                    <span className="text-4xl font-bold">${price}</span>
-                    <span className="text-muted-foreground">/{billingInterval === "monthly" ? "month" : "year"}</span>
+                    {discountedPrice != null && discountedPrice < price ? (
+                      <>
+                        <span className="text-muted-foreground line-through text-sm">${price}</span>
+                        <span className="text-xl font-bold ml-2">${discountedPrice.toFixed(2)}</span>
+                        <span className="text-muted-foreground text-sm">/{billingInterval === "monthly" ? "month" : "year"}</span>
+                        <p className="text-xs text-primary mt-1">with code {discountCode}</p>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-xl font-bold">${price}</span>
+                        <span className="text-muted-foreground text-sm">/{billingInterval === "monthly" ? "month" : "year"}</span>
+                      </>
+                    )}
                   </div>
                   {billingInterval === "yearly" && (
-                    <p className="text-sm text-muted-foreground mt-2">
-                      ${(plan.yearlyPrice / 12).toFixed(2)}/month billed annually
+                    <p className="text-xs text-muted-foreground mt-2">
+                      ${(discountedPrice != null && discountedPrice < plan.yearlyPrice
+                        ? (discountedPrice / 12).toFixed(2)
+                        : (plan.yearlyPrice / 12).toFixed(2)
+                      )}/month billed annually
                     </p>
                   )}
                 </CardHeader>
@@ -529,7 +630,15 @@ function PricingContent() {
                     <Button className="w-full" disabled>
                       Loading...
                     </Button>
-                  ) : currentSubscription?.planId !== null && 
+                  ) : isInactive && currentSubscription?.planId === plan.id ? (
+                    <Button
+                      className="w-full bg-primary hover:bg-primary/90"
+                      onClick={() => handleSubscribe(plan.id)}
+                      disabled={loadingPlan === plan.id}
+                    >
+                      {loadingPlan === plan.id ? "Loading..." : "Resubscribe"}
+                    </Button>
+                  ) : !isInactive && currentSubscription?.planId !== null && 
                       currentSubscription?.planId === plan.id && 
                       currentSubscription?.interval === billingInterval ? (
                     <>
@@ -554,7 +663,7 @@ function PricingContent() {
                         Scheduled for it
                       </Button>
                       <Button
-                        className="w-full mt-2"
+                        className="w-full mt-2 cursor-pointer"
                         variant="outline"
                         size="sm"
                         onClick={() => handleCancelDowngrade()}
@@ -571,17 +680,12 @@ function PricingContent() {
                       >
                         {loadingPlan === plan.id
                           ? "Loading..."
+                          : isInactive
+                          ? `Get ${plan.name}`
                           : currentSubscription?.planId != null
                           ? "Change Plan"
-                          : plan.id === "starter" && !currentSubscription?.hasEverHadPaid
-                          ? "Start Free Trial"
                           : "Start Now"}
                       </Button>
-                      {plan.id === "starter" && !currentSubscription?.hasEverHadPaid && (
-                        <p className="text-xs text-center text-muted-foreground">
-                          7-day free trial • Payment method required • Cancel anytime
-                        </p>
-                      )}
                     </>
                   )}
                 </CardContent>
@@ -590,13 +694,6 @@ function PricingContent() {
           })}
         </div>
 
-        {currentSubscription?.isNewUser && (
-          <div className="text-center">
-            <p className="text-sm text-muted-foreground">
-              Starter plan includes 7-day free trial with limited usage. Payment method required to start trial.
-            </p>
-          </div>
-        )}
       </div>
     </div>
   )

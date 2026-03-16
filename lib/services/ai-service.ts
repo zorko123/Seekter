@@ -367,8 +367,9 @@ REJECT (decision: "REJECT") - ONLY these specific cases:
 - Large public hospitals (private practices, home care services, small clinics are ACCEPTED)
 - Public libraries or museums
 - Directory or booking platform listings
-- Large popular franchises and national chains (McDonald's, Starbucks, Walmart, Target, Home Depot, Lowe's, Best Buy, CVS, Walgreens, Subway, Pizza Hut, Domino's, KFC, Taco Bell, Burger King, Dunkin', 7-Eleven, Planet Fitness, Anytime Fitness, Gold's Gym, LA Fitness, 24 Hour Fitness, etc.)
-- International or national brand locations (even if locally owned, reject if it's a well-known franchise/chain)
+- Large popular franchises and national chains: McDonald's, Starbucks, Walmart, Target, Home Depot, Lowe's, Best Buy, CVS, Walgreens, Subway, Pizza Hut, Domino's, KFC, Taco Bell, Burger King, Dunkin', 7-Eleven.
+- For GYMS/FITNESS only: reject ONLY if the business name is clearly one of these exact national chains: Planet Fitness, Anytime Fitness, Gold's Gym, LA Fitness, 24 Hour Fitness, Crunch Fitness (as the brand name), Life Time. Do NOT reject gyms with different names (e.g. "GYM NYC", "The Strength Club", "Chelsea Piers Fitness", "TMPL", "Solace", "Speakeasy of Strength", or any local/boutique gym name). When in doubt about a gym, ACCEPT.
+- International or national brand locations (even if locally owned, reject if it's a well-known franchise/chain — but for gyms use the rule above)
 
 EXAMPLES OF BUSINESSES YOU MUST ACCEPT:
 - "Cleaning service providing residential and commercial cleaning solutions" → ACCEPT (confidence: 5-7)
@@ -377,6 +378,7 @@ EXAMPLES OF BUSINESSES YOU MUST ACCEPT:
 - "Plumbing and HVAC service provider" → ACCEPT (confidence: 5-7)
 - "Local restaurant" → ACCEPT (confidence: 6-8)
 - "Fitness studio" → ACCEPT (confidence: 6-8)
+- "GYM NYC", "The Strength Club NYC", "Chelsea Piers Fitness", "TMPL Fitness", "Solace New York", "Speakeasy of Strength" → ALL ACCEPT (these are local/boutique gyms, not the national chains listed in REJECT)
 
 EXAMPLES OF BUSINESSES YOU MUST REJECT:
 - "Boston Public Library" → REJECT (confidence: 0)

@@ -2,9 +2,10 @@ import type { PlanId } from "./plans"
 import { PLANS } from "./plans"
 
 /**
- * Plan hierarchy: starter < growth < business
+ * Plan hierarchy: early_adopter < starter < growth < business
  */
 const PLAN_HIERARCHY: Record<PlanId, number> = {
+  early_adopter: 0,
   starter: 1,
   growth: 2,
   business: 3,

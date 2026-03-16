@@ -1,0 +1,19 @@
+# Seekter — llms.txt
+
+site: https://seekter.com
+
+summary: AI-powered lead discovery and opportunity intelligence. Find high-intent clients by niche and location, score leads with AI, track outreach. For freelancers, agencies, and consultants.
+
+important_pages:
+/ai-overview
+/
+/pricing
+/blog
+/contact-us
+
+brand: Seekter
+
+product: Seekter
+category: AI lead generation platform
+target_users: freelancers, agencies, consultants
+problem: finding new clients and qualified leads

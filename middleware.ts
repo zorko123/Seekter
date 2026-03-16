@@ -34,8 +34,8 @@ export async function middleware(request: NextRequest) {
       data: { user },
     } = await supabase.auth.getUser()
 
-    // Public routes that don't require authentication
-    const publicRoutes = ["/", "/sign-in", "/sign-up", "/auth/callback", "/forgot-password", "/reset-password", "/unauthorized", "/pricing", "/check-subscription", "/affiliate", "/contact-us", "/blog", "/leads"]
+    // Public routes that don't require authentication (include sitemap/robots so crawlers get XML, not redirect)
+    const publicRoutes = ["/", "/sign-in", "/sign-up", "/auth/callback", "/forgot-password", "/reset-password", "/unauthorized", "/pricing", "/check-subscription", "/affiliate", "/contact-us", "/blog", "/leads", "/sitemap.xml", "/robots.txt", "/ai-overview", "/llms.txt", "/faq"]
     const isPublicRoute = publicRoutes.some((route) =>
       request.nextUrl.pathname === route || (route !== "/" && request.nextUrl.pathname.startsWith(route))
     )
@@ -107,14 +107,17 @@ export async function middleware(request: NextRequest) {
           console.log(`[MIDDLEWARE] User ${user.id} has no dodo_subscription_id - redirecting to pricing`)
           return NextResponse.redirect(new URL("/pricing", request.url))
         } else if (profile?.subscription_status === "on_hold" || profile?.subscription_status === "on hold") {
-          // User's subscription is on hold - they need to update payment method
-          // Redirect to settings where they can use "Manage Subscription" to update payment method
+          // User's subscription is on hold - they need to update payment method (or admin can Resume)
           console.log(`[MIDDLEWARE] User ${user.id} has subscription_status: ${profile?.subscription_status} - redirecting to settings`)
           const redirectUrl = new URL("/settings", request.url)
           redirectUrl.searchParams.set("on_hold", "true")
           return NextResponse.redirect(redirectUrl)
+        } else if (profile?.subscription_status === "expired") {
+          // Subscription period ended (e.g. trial not converted, or paid period ended after cancel) – send to pricing to resubscribe
+          console.log(`[MIDDLEWARE] User ${user.id} has subscription_status: expired - redirecting to pricing`)
+          return NextResponse.redirect(new URL("/pricing", request.url))
         } else {
-          // Log for debugging
+          // active, scheduled_for_cancellation, cancelled (may still be in period): allow access
           console.log(`[MIDDLEWARE] User ${user.id} has subscription_status: ${profile?.subscription_status}, allowing access`)
         }
       } catch (error) {

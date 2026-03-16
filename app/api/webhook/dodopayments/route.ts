@@ -420,7 +420,7 @@ export async function POST(request: NextRequest) {
           }
         }
 
-        // Starter has 7-day trial in Dodo; set trial_end_date from subscription
+        // Starter has 3-day trial in Dodo; set trial_end_date from subscription
         let trialEndDate: string | null = null
         try {
           const subscription = await dodoPayments.subscriptions.retrieve(subscriptionId)
@@ -430,11 +430,11 @@ export async function POST(request: NextRequest) {
             const now = new Date()
             if (nextBilling > now) {
               const daysUntilBilling = Math.ceil((nextBilling.getTime() - created.getTime()) / (1000 * 60 * 60 * 24))
-              if (daysUntilBilling >= 6 && daysUntilBilling <= 8) {
+              if (daysUntilBilling >= 2 && daysUntilBilling <= 4) {
                 trialEndDate = subscription.next_billing_date
               } else {
                 const trialEnd = new Date(created)
-                trialEnd.setDate(trialEnd.getDate() + 7)
+                trialEnd.setDate(trialEnd.getDate() + 3)
                 trialEndDate = trialEnd.toISOString()
               }
             }
@@ -447,10 +447,11 @@ export async function POST(request: NextRequest) {
 
         const { data: existingProfile } = await supabase
           .from("user_profiles")
-          .select("has_ever_had_paid_subscription")
+          .select("has_ever_had_paid_subscription, subscription_status")
           .eq("user_id", userId)
           .single()
 
+        const wasExpiredOrCancelled = existingProfile?.subscription_status === "expired" || existingProfile?.subscription_status === "cancelled"
         const isStarterTrial = planId === "starter" && !!trialEndDate
         const updateData: any = {
           subscription_status: "active",
@@ -478,6 +479,53 @@ export async function POST(request: NextRequest) {
         if (updateError) {
           console.error("Error updating user profile:", updateError)
           return NextResponse.json({ error: "Failed to update user profile" }, { status: 500 })
+        }
+
+        // Admin notification when user resubscribes after being expired/cancelled
+        if (wasExpiredOrCancelled) {
+          try {
+            const adminSupabase = createAdminClient()
+            let userLabel = "Unknown user"
+            try {
+              const { data: authUser } = await adminSupabase.auth.admin.getUserById(userId)
+              if (authUser?.user?.email) userLabel = authUser.user.email
+              else userLabel = userId
+            } catch (_) {
+              userLabel = userId
+            }
+            const planLabel = planId === "early_adopter" ? "Early Adopter" : planId === "starter" ? "Starter" : planId === "growth" ? "Growth" : planId === "business" ? "Business" : planId ?? "Unknown"
+            const trialSuffix = isStarterTrial ? " (trial)" : ""
+            await adminSupabase.from("notifications").insert({
+              type: "plan_change",
+              title: `${userLabel} resubscribed to ${planLabel}`,
+              description: `User reactivated subscription: ${planLabel}${trialSuffix}${billingInterval ? ` (${billingInterval})` : ""}.`,
+              read: false,
+            })
+          } catch (notifErr) {
+            console.error("Failed to create resubscription notification:", notifErr)
+          }
+        } else {
+          // Admin notification: first-time or new subscription (user bought a plan)
+          try {
+            const adminSupabase = createAdminClient()
+            let userLabel = "Unknown user"
+            try {
+              const { data: authUser } = await adminSupabase.auth.admin.getUserById(userId)
+              if (authUser?.user?.email) userLabel = authUser.user.email
+              else userLabel = userId
+            } catch (_) {
+              userLabel = userId
+            }
+            const planLabel = planId === "early_adopter" ? "Early Adopter" : planId === "starter" ? "Starter" : planId === "growth" ? "Growth" : planId === "business" ? "Business" : planId ?? "Unknown"
+            await adminSupabase.from("notifications").insert({
+              type: "plan_change",
+              title: `${userLabel} bought ${planLabel} (${billingInterval ?? "—"})`,
+              description: `New subscription: ${planLabel}, billed ${billingInterval ?? "—"}.`,
+              read: false,
+            })
+          } catch (notifErr) {
+            console.error("Failed to create new-subscription notification:", notifErr)
+          }
         }
 
         // Save payment to payments table (skip when still in trial - no charge yet)
@@ -662,10 +710,10 @@ export async function POST(request: NextRequest) {
           }
         }
 
-        // Check if this is a plan change by comparing with current subscription_type
+        // Check if this is a plan change by comparing with current subscription_type; need cancellation_scheduled_at for revoke/schedule detection
         const { data: currentProfile } = await supabase
           .from("user_profiles")
-          .select("subscription_type, pending_downgrade_to")
+          .select("subscription_type, subscription_status, pending_downgrade_to, has_ever_had_paid_subscription, cancellation_scheduled_at")
           .eq("dodo_subscription_id", subscriptionId)
           .single()
 
@@ -680,7 +728,13 @@ export async function POST(request: NextRequest) {
           : false
 
         // Update subscription status and plan
-        // Map Dodo Payments status to our status values: active, on_hold, cancelled, expired, pending
+        // Map Dodo Payments status to our status values: active, on_hold, cancelled, expired, pending.
+        // We represent \"scheduled for cancellation\" as active + cancellation_scheduled_at set (DB constraint
+        // does not allow a separate scheduled_for_cancellation enum value).
+        const cancelAtNextBilling = (subscription as { cancel_at_next_billing_date?: boolean }).cancel_at_next_billing_date === true
+        const nextBillingDate = (subscription as { next_billing_date?: string }).next_billing_date
+        const cancellationDate = (subscription as { cancellation_date?: string }).cancellation_date
+
         let mappedStatus: "active" | "on_hold" | "cancelled" | "expired" | "pending" = "active"
         if (status === "active") {
           mappedStatus = "active"
@@ -693,64 +747,70 @@ export async function POST(request: NextRequest) {
         } else if (status === "pending") {
           mappedStatus = "pending"
         } else {
-          // Default to expired for unknown statuses
           mappedStatus = "expired"
         }
-        
+
+        const isSchedulingCancellation = cancelAtNextBilling && status === "active"
+        const wasScheduledForCancellation = !!currentProfile?.cancellation_scheduled_at
+        const isRevoke = wasScheduledForCancellation && status === "active" && !cancelAtNextBilling
+
         const updateData: any = {
           subscription_status: mappedStatus,
-          has_ever_had_paid_subscription: true, // Mark that they've had a paid subscription
+        }
+        // Never set has_ever_had_paid in subscription.updated – checkout and payment webhooks set it when they pay.
+        // This prevents revoke (or a second webhook run after we cleared cancellation_scheduled_at) from overwriting trial.
+        if (isSchedulingCancellation) {
+          const at = nextBillingDate || cancellationDate
+          if (at) updateData.cancellation_scheduled_at = at
+        } else {
+          updateData.cancellation_scheduled_at = null
         }
 
-        // For upgrades: update immediately
-        // For downgrades: if there's a pending_downgrade_to, keep current plan (downgrade happens at next cycle)
-        if (planId) {
+        // When cancelling, expiring, scheduling cancellation, or revoking: do NOT overwrite plan/trial/paid state
+        const isCancellingOrExpiring = mappedStatus === "cancelled" || mappedStatus === "expired"
+        if (!isCancellingOrExpiring && !isSchedulingCancellation && !isRevoke && planId) {
           if (planUpgrade) {
-            // Upgrade: switch immediately, clear any pending downgrades
-            updateData.subscription_type = planId
-            updateData.current_plan_id = planId // Update current_plan_id immediately for upgrades
-            updateData.pending_downgrade_to = null
-            updateData.pending_downgrade_interval = null
-            updateData.pending_billing_interval = null
-          } else if (planDowngrade) {
-            // Downgrade: keep current plan, downgrade happens at next cycle
-            // Only set pending if not already set (webhook might fire before change-plan API completes)
-            if (!currentProfile?.pending_downgrade_to) {
-              updateData.pending_downgrade_to = planId
-              if (billingInterval) {
-                updateData.pending_downgrade_interval = billingInterval
-              }
-            }
-            // Don't update subscription_type or current_plan_id yet - keep current plan
-          } else {
-            // Same plan or other change: update immediately
             updateData.subscription_type = planId
             updateData.current_plan_id = planId
             updateData.pending_downgrade_to = null
             updateData.pending_downgrade_interval = null
             updateData.pending_billing_interval = null
-          }
-        }
-        if (billingInterval) {
-          // If it's an upgrade or same plan, update billing interval immediately
-          if (planUpgrade || !planDowngrade) {
-            updateData.billing_interval = billingInterval
+            updateData.pending_upgrade_to = null
+            updateData.pending_upgrade_interval = null
+          } else if (planDowngrade) {
+            updateData.subscription_type = planId
+            updateData.current_plan_id = planId
+            updateData.pending_downgrade_to = null
+            updateData.pending_downgrade_interval = null
             updateData.pending_billing_interval = null
+            updateData.pending_upgrade_to = null
+            updateData.pending_upgrade_interval = null
           } else {
-            // Downgrade: billing interval changes at next cycle
-            updateData.pending_billing_interval = billingInterval
+            updateData.subscription_type = planId
+            updateData.current_plan_id = planId
+            updateData.pending_downgrade_to = null
+            updateData.pending_downgrade_interval = null
+            updateData.pending_billing_interval = null
+            updateData.pending_upgrade_to = null
+            updateData.pending_upgrade_interval = null
           }
         }
-        
-        // If this is a plan change, set last_plan_change_at
-        // Also set it if it's the same plan (could be upgrade-from-trial)
-        if (isPlanChange || (currentProfile && planId && currentProfile.subscription_type === planId)) {
+        if (billingInterval && !isSchedulingCancellation && !isRevoke) {
+          updateData.billing_interval = billingInterval
+          updateData.pending_billing_interval = null
+        }
+        if (nextBillingDate != null) {
+          updateData.next_billing_date = nextBillingDate
+        }
+        if (isCancellingOrExpiring) {
+          updateData.next_billing_date = null
+        }
+        if (!isCancellingOrExpiring && !isSchedulingCancellation && !isRevoke && (isPlanChange || (currentProfile && planId && currentProfile.subscription_type === planId))) {
           updateData.last_plan_change_at = new Date().toISOString()
         }
 
-        // ONLY Starter plan can have a trial period
-        // Growth and Business plans should NEVER have trial_end_date
-        if (planId === "starter") {
+        // ONLY Starter plan can have a trial period. When scheduling cancellation or revoking, do NOT touch trial or has_ever_had_paid.
+        if (planId === "starter" && !isSchedulingCancellation && !isRevoke) {
           const { data: profile } = await supabase
             .from("user_profiles")
             .select("has_ever_had_paid_subscription, trial_end_date, last_plan_change_at")
@@ -758,44 +818,35 @@ export async function POST(request: NextRequest) {
             .single()
 
           // Check if trial_end_date was just cleared (within last 10 minutes)
-          // This happens when user clicks "Upgrade Now" - we clear trial immediately
           const wasJustCleared = profile?.trial_end_date === null && 
                                  profile?.last_plan_change_at &&
                                  (new Date().getTime() - new Date(profile.last_plan_change_at).getTime()) < 10 * 60 * 1000
 
-          // If trial was just cleared (upgrade from trial), don't reset it
-          // Also check if has_ever_had_paid_subscription is true (means upgrade happened)
           if (wasJustCleared || profile?.has_ever_had_paid_subscription) {
-            console.log(`Trial_end_date was just cleared for upgrade-from-trial, keeping it null`)
             updateData.trial_end_date = null
-            // Ensure has_ever_had_paid_subscription stays true
-            updateData.has_ever_had_paid_subscription = true
           } else if (!profile?.has_ever_had_paid_subscription && subscription.next_billing_date) {
-            // Only set trial if they've never had a paid subscription before
             const nextBilling = new Date(subscription.next_billing_date)
             const created = subscription.created_at ? new Date(subscription.created_at) : new Date()
             const now = new Date()
-            
             if (nextBilling > now) {
               const daysUntilBilling = Math.ceil((nextBilling.getTime() - created.getTime()) / (1000 * 60 * 60 * 24))
-              if (daysUntilBilling >= 6 && daysUntilBilling <= 8) {
+              if (daysUntilBilling >= 2 && daysUntilBilling <= 4) {
                 updateData.trial_end_date = subscription.next_billing_date
               } else {
                 const trialEnd = new Date(created)
-                trialEnd.setDate(trialEnd.getDate() + 7)
+                trialEnd.setDate(trialEnd.getDate() + 3)
                 updateData.trial_end_date = trialEnd.toISOString()
               }
             } else {
               updateData.trial_end_date = null
             }
           } else {
-            // Clear trial_end_date if they've had paid subscription before
             updateData.trial_end_date = null
           }
-        } else {
-          // Growth and Business plans should NEVER have trial_end_date
+        } else if (planId !== "starter") {
           updateData.trial_end_date = null
         }
+        // When isSchedulingCancellation on starter: do not add trial_end_date or has_ever_had_paid to updateData – leave existing values
 
         const { error: updateError } = await supabase
           .from("user_profiles")
@@ -807,11 +858,104 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ error: "Failed to update subscription" }, { status: 500 })
         }
 
+        // Admin notification when user scheduled cancellation (via Dodo portal or app)
+        if (isSchedulingCancellation) {
+          try {
+            const adminSupabase = createAdminClient()
+            const { data: profile } = await adminSupabase
+              .from("user_profiles")
+              .select("user_id")
+              .eq("dodo_subscription_id", subscriptionId)
+              .single()
+            const cancelAt = nextBillingDate || cancellationDate
+            const dateStr = cancelAt
+              ? new Date(cancelAt).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })
+              : "—"
+            let userLabel = "Unknown user"
+            if (profile?.user_id) {
+              try {
+                const { data: authUser } = await adminSupabase.auth.admin.getUserById(profile.user_id)
+                if (authUser?.user?.email) userLabel = authUser.user.email
+                else userLabel = profile.user_id
+              } catch (_) {
+                userLabel = profile.user_id
+              }
+            }
+            await adminSupabase.from("notifications").insert({
+              type: "plan_change",
+              title: `${userLabel} scheduled for cancellation`,
+              description: `Cancellation Date: ${dateStr}`,
+              read: false,
+            })
+          } catch (notifErr) {
+            console.error("Failed to create scheduled cancellation notification:", notifErr)
+          }
+        }
+
+        // Admin notification when user revokes cancellation (Dodo: cancel_at_next_billing_date set back to false)
+        if (isRevoke) {
+          try {
+            const adminSupabase = createAdminClient()
+            const { data: profile } = await adminSupabase
+              .from("user_profiles")
+              .select("user_id")
+              .eq("dodo_subscription_id", subscriptionId)
+              .single()
+            let userLabel = "Unknown user"
+            if (profile?.user_id) {
+              try {
+                const { data: authUser } = await adminSupabase.auth.admin.getUserById(profile.user_id)
+                if (authUser?.user?.email) userLabel = authUser.user.email
+                else userLabel = profile.user_id
+              } catch (_) {
+                userLabel = profile.user_id
+              }
+            }
+            await adminSupabase.from("notifications").insert({
+              type: "plan_change",
+              title: `${userLabel} revoked cancellation`,
+              description: "User revoked their scheduled cancellation; subscription is active again.",
+              read: false,
+            })
+          } catch (notifErr) {
+            console.error("Failed to create revoke cancellation notification:", notifErr)
+          }
+        }
+
+        // Admin notification only for upgrades. Downgrades are notified from change-plan API to avoid
+        // spurious "User downgraded" during upgrade transitions (Dodo can send plan_changed with lower product first).
+        if (planId && currentProfile?.has_ever_had_paid_subscription && planUpgrade) {
+          try {
+            const adminSupabase = createAdminClient()
+            const { data: profile } = await adminSupabase
+              .from("user_profiles")
+              .select("user_id")
+              .eq("dodo_subscription_id", subscriptionId)
+              .single()
+            let userEmail = "User"
+            if (profile?.user_id) {
+              const { data: authUser } = await adminSupabase.auth.admin.getUserById(profile.user_id)
+              if (authUser?.user?.email) userEmail = authUser.user.email
+            }
+            const fromLabel = currentProfile?.subscription_type === "early_adopter" ? "Early Adopter" : currentProfile?.subscription_type === "starter" ? "Starter" : currentProfile?.subscription_type === "growth" ? "Growth" : currentProfile?.subscription_type === "business" ? "Business" : currentProfile?.subscription_type || "—"
+            const toLabel = planId === "early_adopter" ? "Early Adopter" : planId === "starter" ? "Starter" : planId === "growth" ? "Growth" : planId === "business" ? "Business" : planId
+            await adminSupabase.from("notifications").insert({
+              type: "plan_change",
+              title: `${userEmail} upgraded: ${fromLabel} → ${toLabel}`,
+              description: `User upgraded plan to ${toLabel}${billingInterval ? ` (${billingInterval})` : ""}.`,
+              read: false,
+            })
+          } catch (notifErr) {
+            console.error("Failed to create plan switch notification:", notifErr)
+          }
+        }
+
         console.log(`Subscription ${subscriptionId} updated to status: ${status}, plan: ${planId || "unknown"}`)
         break
       }
 
       case "subscription.cancelled": {
+        // Fires when: (1) user clicks "Cancel now" in Dodo portal, or (2) the scheduled period ends (after cancel_at_next_billing_date).
         const subscription = event.data
         const subscriptionId = (subscription as { id?: string }).id || subscription.subscription_id
 
@@ -820,11 +964,13 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ error: "Missing subscription ID" }, { status: 400 })
         }
 
-        // Update subscription status to cancelled
+        // Update subscription status to cancelled and clear scheduled date
         const { error: updateError } = await supabase
           .from("user_profiles")
           .update({
             subscription_status: "cancelled",
+            cancellation_scheduled_at: null,
+            next_billing_date: null,
           })
           .eq("dodo_subscription_id", subscriptionId)
 
@@ -833,11 +979,35 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ error: "Failed to cancel subscription" }, { status: 500 })
         }
 
+        try {
+          const adminSupabase = createAdminClient()
+          const { data: profile } = await adminSupabase.from("user_profiles").select("user_id").eq("dodo_subscription_id", subscriptionId).single()
+          let userLabel = "Unknown user"
+          if (profile?.user_id) {
+            try {
+              const { data: authUser } = await adminSupabase.auth.admin.getUserById(profile.user_id)
+              if (authUser?.user?.email) userLabel = authUser.user.email
+              else userLabel = profile.user_id
+            } catch (_) {
+              userLabel = profile.user_id
+            }
+          }
+          await adminSupabase.from("notifications").insert({
+            type: "plan_change",
+            title: `${userLabel} cancelled subscription`,
+            description: "User cancelled their subscription immediately (cancel now).",
+            read: false,
+          })
+        } catch (notifErr) {
+          console.error("Failed to create cancel notification:", notifErr)
+        }
+
         console.log(`Subscription ${subscriptionId} cancelled`)
         break
       }
 
       case "subscription.expired": {
+        // Fires when the subscription period ends without renewal: e.g. trial ends and card not charged, or paid period ends after scheduled cancel.
         const subscription = event.data
         const subscriptionId = (subscription as { id?: string }).id || subscription.subscription_id
 
@@ -846,11 +1016,13 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ error: "Missing subscription ID" }, { status: 400 })
         }
 
-        // Update subscription status to expired
+        // Update subscription status to expired and clear scheduled date
         const { error: updateError } = await supabase
           .from("user_profiles")
           .update({
             subscription_status: "expired",
+            cancellation_scheduled_at: null,
+            next_billing_date: null,
           })
           .eq("dodo_subscription_id", subscriptionId)
 
@@ -873,9 +1045,7 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ error: "Missing subscription ID" }, { status: 400 })
         }
 
-        // Update subscription status to on_hold (Dodo Payments uses on_hold for failed payments)
-        // This happens when payment fails but subscription hasn't expired yet
-        // User must update payment method to reactivate
+        // Update subscription status to on_hold (Dodo Payments uses on_hold for failed payments – e.g. card has no funds)
         const { error: updateError } = await supabase
           .from("user_profiles")
           .update({
@@ -886,6 +1056,29 @@ export async function POST(request: NextRequest) {
         if (updateError) {
           console.error("Error updating subscription to on_hold:", updateError)
           return NextResponse.json({ error: "Failed to update subscription" }, { status: 500 })
+        }
+
+        try {
+          const adminSupabase = createAdminClient()
+          const { data: profile } = await adminSupabase.from("user_profiles").select("user_id").eq("dodo_subscription_id", subscriptionId).single()
+          let userLabel = "Unknown user"
+          if (profile?.user_id) {
+            try {
+              const { data: authUser } = await adminSupabase.auth.admin.getUserById(profile.user_id)
+              if (authUser?.user?.email) userLabel = authUser.user.email
+              else userLabel = profile.user_id
+            } catch (_) {
+              userLabel = profile.user_id
+            }
+          }
+          await adminSupabase.from("notifications").insert({
+            type: "plan_change",
+            title: `${userLabel}'s subscription is on hold`,
+            description: "Payment failed (e.g. card declined or insufficient funds). User must update payment method to reactivate.",
+            read: false,
+          })
+        } catch (notifErr) {
+          console.error("Failed to create on_hold notification:", notifErr)
         }
 
         console.log(`Subscription ${subscriptionId} is on_hold - payment failed, user must update payment method to reactivate`)
@@ -925,6 +1118,30 @@ export async function POST(request: NextRequest) {
           console.error("Error updating subscription status to active:", updateError)
         } else {
           console.log(`Subscription ${subscriptionId} marked as active`)
+          // Notification when they were on_hold and have now reactivated (e.g. updated payment method and were charged)
+          if (profile.subscription_status === "on_hold") {
+            try {
+              const adminSupabase = createAdminClient()
+              let userLabel = "Unknown user"
+              if (profile.user_id) {
+                try {
+                  const { data: authUser } = await adminSupabase.auth.admin.getUserById(profile.user_id)
+                  if (authUser?.user?.email) userLabel = authUser.user.email
+                  else userLabel = profile.user_id
+                } catch (_) {
+                  userLabel = profile.user_id
+                }
+              }
+              await adminSupabase.from("notifications").insert({
+                type: "plan_change",
+                title: `${userLabel}'s subscription is active again`,
+                description: "User updated payment method and was charged successfully; subscription reactivated.",
+                read: false,
+              })
+            } catch (notifErr) {
+              console.error("Failed to create reactivation notification:", notifErr)
+            }
+          }
         }
 
         break
@@ -1119,7 +1336,7 @@ export async function POST(request: NextRequest) {
         }
 
         // Get user profile to find user_id and plan info
-        // Also check for pending downgrades that should be applied on renewal
+        // Scheduled downgrades are applied by cron at effective_at, not on renewal.
         const { data: profile } = await supabase
           .from("user_profiles")
           .select("user_id, subscription_type, current_plan_id, billing_interval, dodo_customer_id, dodo_subscription_id, pending_downgrade_to, pending_downgrade_interval, pending_billing_interval")
@@ -1228,6 +1445,22 @@ export async function POST(request: NextRequest) {
             }
           } catch (error) {
             console.error("Error fetching subscription details:", error)
+          }
+        }
+
+        // Lifetime commission: if we still don't have discount_code (e.g. discount cycles expired on Dodo), use the code from a previous payment for this subscription
+        if (!discountCode && subscriptionId) {
+          const { data: prevPayment } = await supabase
+            .from("payments")
+            .select("discount_code")
+            .eq("dodo_subscription_id", subscriptionId)
+            .not("discount_code", "is", null)
+            .order("payment_date", { ascending: false })
+            .limit(1)
+            .maybeSingle()
+          if (prevPayment?.discount_code) {
+            discountCode = prevPayment.discount_code
+            console.log(`[AFFILIATE] Lifetime attribution: using discount_code from previous payment for this subscription: ${discountCode}`)
           }
         }
 

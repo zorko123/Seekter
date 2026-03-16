@@ -18,6 +18,72 @@ const nunitoSans = Nunito_Sans({
 
 const siteUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://seekter.com");
 
+/** JSON-LD for AI/search visibility: SoftwareApplication + Product with offers */
+const jsonLd = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "@id": `${siteUrl}/#software`,
+      name: "Seekter",
+      applicationCategory: "BusinessApplication",
+      description: "AI-powered lead discovery and opportunity intelligence. Find high-intent clients by niche and location, score leads with AI, track outreach, and unlock new ways to monetize demand.",
+      operatingSystem: "Web",
+      url: siteUrl,
+      offers: {
+        "@type": "Offer",
+        price: "29.99",
+        priceCurrency: "USD",
+        description: "Starter plan from $29.99/month",
+      },
+    },
+    {
+      "@type": "Product",
+      "@id": `${siteUrl}/#product`,
+      name: "Seekter",
+      description: "Lead discovery and opportunity intelligence for freelancers, agencies, and consultants. Find filtered website and client leads, AI scoring, outreach tracking.",
+      brand: { "@type": "Brand", name: "Seekter" },
+      offers: {
+        "@type": "AggregateOffer",
+        lowPrice: "29.99",
+        highPrice: "99.99",
+        priceCurrency: "USD",
+        offerCount: "3",
+      },
+    },
+    {
+      "@type": "FAQPage",
+      "@id": `${siteUrl}/#faq`,
+      mainEntity: [
+        {
+          "@type": "Question",
+          name: "What is Seekter?",
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: "Seekter is an AI-powered lead discovery and opportunity intelligence platform. It helps freelancers, agencies, and consultants find high-intent clients by niche and location, with AI scoring and outreach tracking.",
+          },
+        },
+        {
+          "@type": "Question",
+          name: "Who is Seekter for?",
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: "Seekter is for freelancers, agencies, consultants, and service providers who need to find new clients and qualified leads without cold lists or guesswork.",
+          },
+        },
+        {
+          "@type": "Question",
+          name: "How much does Seekter cost?",
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: "Seekter offers Early Adopter ($10.99/month), Starter, Growth, and Business plans. See the pricing page for full details.",
+          },
+        },
+      ],
+    },
+  ],
+};
+
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
@@ -83,6 +149,10 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <head>
         <link rel="icon" href="/seekter-favicon.png" type="image/png" sizes="32x32" />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        />
         <script
           dangerouslySetInnerHTML={{
             __html: `

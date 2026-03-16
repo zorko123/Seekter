@@ -9,7 +9,7 @@ import { incrementUsage } from "@/lib/subscription/increment-usage"
 import { saveSearchResults } from "@/lib/supabase/queries/leads"
 import type { SearchCriteria, ClientLead } from "@/lib/seekter/types"
 
-async function searchClients(criteria: SearchCriteria, aiModel?: string, maxApiCallsPerScan?: number | null): Promise<{ results: ClientLead[]; apiCallsUsed: number }> {
+async function searchClients(criteria: SearchCriteria, aiModel?: string, maxApiCallsPerScan?: number | null): Promise<{ results: ClientLead[]; apiCallsUsed: number; nextPageToken: string | null }> {
   const googleMapsApiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
   const openaiApiKey = process.env.OPENAI_API_KEY
 
@@ -89,6 +89,7 @@ export async function POST(request: NextRequest) {
     let searchCriteria = { ...criteria }
     let remainingApiCalls = maxApiCallsPerScan || 5 // Track remaining API calls available (respect plan limit)
     let hasMoreResults = true
+    let lastNextPageToken: string | null = null
 
     // Loop until we have enough non-duplicate leads or hit limits
     let consecutiveDuplicateSearches = 0
@@ -103,7 +104,8 @@ export async function POST(request: NextRequest) {
       const apiCallsForThisSearch = remainingApiCalls
 
       // Perform search with AI filtering (uses up to apiCallsForThisSearch calls to get remainingNeeded leads)
-      const { results, apiCallsUsed } = await searchClients(searchCriteria, aiModel, apiCallsForThisSearch)
+      const { results, apiCallsUsed, nextPageToken } = await searchClients(searchCriteria, aiModel, apiCallsForThisSearch)
+      if (nextPageToken) lastNextPageToken = nextPageToken
       
       // Deduct actual API calls used from remaining budget
       remainingApiCalls -= apiCallsUsed
@@ -242,7 +244,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ 
       results: allSavedLeads,
       rejectedCount: totalRejectedLeads.length,
-      duplicateCount: totalDuplicateCount
+      duplicateCount: totalDuplicateCount,
+      continuation: lastNextPageToken ? { criteria, pageToken: lastNextPageToken } : null,
     })
   } catch (error: any) {
     console.error("Search clients error:", error)

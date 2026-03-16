@@ -40,7 +40,10 @@ export async function GET(request: NextRequest) {
     console.log(`  - All params:`, Object.fromEntries(searchParams.entries()))
 
     if (!subscriptionId) {
-      return NextResponse.json({ error: "Missing subscription_id" }, { status: 400 })
+      // Return from Dodo portal (e.g. after updating payment method) often has no subscription_id in URL – send to settings so they see updated status once webhook runs
+      const settingsUrl = new URL("/settings", request.nextUrl.origin)
+      settingsUrl.searchParams.set("payment_updated", "1")
+      return NextResponse.redirect(settingsUrl)
     }
 
     // Fetch subscription details from Dodo Payments
@@ -203,7 +206,7 @@ export async function GET(request: NextRequest) {
       billingInterval = subscription.metadata.billing_interval || null
     }
 
-    // If not in metadata, infer from product_id (Starter has 7-day trial in Dodo)
+    // If not in metadata, infer from product_id (Starter has 3-day trial in Dodo)
     if (!planId && subscription.product_id) {
       const planInfo = getPlanFromProductId(subscription.product_id)
       if (planInfo) {
@@ -233,9 +236,11 @@ export async function GET(request: NextRequest) {
     
     const { data: profile } = await adminSupabase
       .from("user_profiles")
-      .select("subscription_type, billing_interval")
+      .select("subscription_type, billing_interval, subscription_status")
       .eq("user_id", user.id)
       .single()
+
+    const wasInactive = profile?.subscription_status === "expired" || profile?.subscription_status === "cancelled"
 
     if (!planId && profile?.subscription_type) {
       planId = profile.subscription_type
@@ -244,7 +249,7 @@ export async function GET(request: NextRequest) {
       billingInterval = profile.billing_interval
     }
 
-    // Starter has 7-day trial in Dodo; set trial_end_date from next_billing_date
+    // Starter has 3-day trial in Dodo; set trial_end_date from next_billing_date
     let trialEndDate: string | null = null
     if (planId === "starter" && subscription.next_billing_date) {
       const nextBilling = new Date(subscription.next_billing_date)
@@ -254,11 +259,11 @@ export async function GET(request: NextRequest) {
       // Only set trial for Starter plan if next_billing_date is in the future
       if (nextBilling > now) {
         const daysUntilBilling = Math.ceil((nextBilling.getTime() - created.getTime()) / (1000 * 60 * 60 * 24))
-        if (daysUntilBilling >= 6 && daysUntilBilling <= 8) {
+        if (daysUntilBilling >= 2 && daysUntilBilling <= 4) {
           trialEndDate = subscription.next_billing_date
         } else {
           const trialEnd = new Date(created)
-          trialEnd.setDate(trialEnd.getDate() + 7)
+          trialEnd.setDate(trialEnd.getDate() + 3)
           trialEndDate = trialEnd.toISOString()
         }
       }
@@ -318,6 +323,22 @@ export async function GET(request: NextRequest) {
     }
 
     console.log(`[SUCCESS CALLBACK] ✓ Subscription updated for user ${user.id}: ${planId || "unknown"} (${billingInterval || "unknown"}) - ${subscriptionStatus}`)
+
+    // Admin notification: user bought a plan (any plan including Early Adopter)
+    try {
+      const planLabels: Record<string, string> = { early_adopter: "Early Adopter", starter: "Starter", growth: "Growth", business: "Business" }
+      const planLabel = (planId && planLabels[planId]) || planId || "Unknown"
+      const { data: authUser } = await adminSupabase.auth.admin.getUserById(user.id)
+      const userEmail = authUser?.user?.email || user.id
+      await adminSupabase.from("notifications").insert({
+        type: "plan_change",
+        title: `${userEmail} bought ${planLabel} (${billingInterval || "—"})`,
+        description: `New subscription: ${planLabel}, billed ${billingInterval || "—"}.`,
+        read: false,
+      })
+    } catch (notifErr) {
+      console.error("[SUCCESS CALLBACK] Failed to create new-subscription notification:", notifErr)
+    }
     
     // Save payment to payments table for affiliate tracking (skip when still in trial - no charge yet)
     if (!trialEndDate) {
@@ -343,7 +364,7 @@ export async function GET(request: NextRequest) {
       }
 
       // Get payment amount: prefer settlement amount (USD) for Adaptive Currency so we never store MYR/etc as USD
-      const planKey = (planId || "growth") as "starter" | "growth" | "business"
+      const planKey = (planId || "growth") as keyof typeof PLANS
       const plan = PLANS[planKey]
       const fullPlanPrice = plan ? (billingInterval === "yearly" ? plan.yearlyPrice : plan.monthlyPrice) : null
 
@@ -547,7 +568,8 @@ export async function GET(request: NextRequest) {
     redirectUrl.searchParams.set("success", "true")
     redirectUrl.searchParams.set("subscription_id", subscriptionId)
     redirectUrl.searchParams.set("status", subscriptionStatus)
-    
+    if (wasInactive) redirectUrl.searchParams.set("reactivated", "1")
+
     console.log(`[SUCCESS CALLBACK] ✓ Database updated, redirecting to: ${redirectUrl.toString()}`)
     return NextResponse.redirect(redirectUrl.toString())
   } catch (error: any) {

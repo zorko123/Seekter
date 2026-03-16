@@ -129,6 +129,9 @@ export interface WebsiteTechnologies {
   tagManagers?: DetectedTechnology[];
 }
 
+/** Signals on website leads: agency_footer = may be harder to convert; may_need_update = older site, good for redesign; might_be_fresh = recently updated */
+export type WebsiteRedFlag = 'agency_footer' | 'may_need_update' | 'might_be_fresh' | 'outdated_copyright'
+
 export interface WebsiteLead extends BaseLead {
   source: 'website';
   websiteUrl: string;
@@ -141,6 +144,8 @@ export interface WebsiteLead extends BaseLead {
   };
   technologies?: WebsiteTechnologies;
   opportunityScore?: number;
+  /** Signals: agency footer, may need update (older site), might be fresh (recently updated). outdated_copyright kept for backward compat, shown as may_need_update */
+  redFlags?: WebsiteRedFlag[];
 }
 
 export interface ClientLead extends BaseLead {

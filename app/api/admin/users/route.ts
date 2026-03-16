@@ -110,9 +110,11 @@ export async function GET(request: NextRequest) {
       const isStarterTrial = (currentPlanId === "starter" || subscriptionType === "starter") &&
         trialEndDate && trialEndDate > new Date() && !hasEverHadPaid
 
-      // Package display: Starter (Trial), Starter, Growth, Business, or Pending
+      // Package display: Early Adopter, Starter (Trial), Starter, Growth, Business, or Pending
       const planName = isStarterTrial
         ? "Starter (Trial)"
+        : (currentPlanId === "early_adopter" || subscriptionType === "early_adopter")
+        ? "Early Adopter"
         : (currentPlanId
           ? (currentPlanId === "trial" ? "Trial" : currentPlanId.charAt(0).toUpperCase() + currentPlanId.slice(1))
           : (subscriptionType
@@ -130,8 +132,19 @@ export async function GET(request: NextRequest) {
         subscriptionDisplay = "yearly"
       } else if (subscriptionType === "trial" || currentPlanId === "trial" || isStarterTrial) {
         subscriptionDisplay = "trial"
+      } else if (subscriptionType === "early_adopter" || currentPlanId === "early_adopter") {
+        subscriptionDisplay = billingInterval === "yearly" ? "yearly" : "monthly"
       }
       
+      const cancellationScheduledAt = profile?.cancellation_scheduled_at ?? null
+
+      // Application-level representation: if subscription_status is active but we have
+      // a cancellation_scheduled_at date, treat it as \"scheduled_for_cancellation\" for UI.
+      const effectiveStatus =
+        cancellationScheduledAt && (subscriptionStatus === "active" || !subscriptionStatus)
+          ? "scheduled_for_cancellation"
+          : subscriptionStatus
+
       return {
         id: userId,
         email: authUser?.email || (authUser?.email_confirmed_at ? authUser?.email : "N/A"),
@@ -141,9 +154,11 @@ export async function GET(request: NextRequest) {
         lastSignInAt: (authUser as any)?.last_sign_in_at ?? null,
         subscription: subscriptionDisplay,
         package: packageDisplay,
-        status: subscriptionStatus as "active" | "on_hold" | "cancelled" | "expired" | "pending",
+        status: effectiveStatus as "active" | "on_hold" | "cancelled" | "expired" | "pending" | "scheduled_for_cancellation",
         subscriptionType: currentPlanId || subscriptionType,
         billingInterval: billingInterval,
+        cancellationScheduledAt,
+        nextBillingDate: profile?.next_billing_date ?? null,
       }
     })
 

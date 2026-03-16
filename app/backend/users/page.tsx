@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react"
 import { useAuth } from "@/contexts/AuthContext"
 import { checkIsAdmin } from "@/lib/api/admin"
-import { getAllUsers, inviteUser, addUser, updateUserStatus, deleteUser, bulkDeleteUsers, suspendUser, activateUser, bulkAction, type User } from "@/lib/api/users"
+import { getAllUsers, inviteUser, addUser, updateUserStatus, deleteUser, bulkDeleteUsers, suspendUser, resumeUser, activateUser, bulkAction, type User } from "@/lib/api/users"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import UnauthorizedPage from "@/components/app/UnauthorizedPage"
@@ -18,7 +18,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Users as UsersIcon, MailPlus, UserPlus, Search, Plus, MoreHorizontal, Trash2, CheckSquare, Square, Play, Pause } from "lucide-react"
+import { Users as UsersIcon, MailPlus, UserPlus, Search, Plus, MoreHorizontal, Trash2, CheckSquare, Square, Play, Pause, RotateCcw } from "lucide-react"
 import {
   Popover,
   PopoverContent,
@@ -66,7 +66,7 @@ export default function AdminUsersPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedRoles, setSelectedRoles] = useState<Set<string>>(new Set(["admin", "user"]))
-  const [selectedStatuses, setSelectedStatuses] = useState<Set<string>>(new Set(["active", "on_hold", "cancelled", "expired", "pending", "inactive", "invited", "suspended"]))
+  const [selectedStatuses, setSelectedStatuses] = useState<Set<string>>(new Set(["active", "on_hold", "cancelled", "expired", "pending", "inactive", "invited", "suspended", "scheduled_for_cancellation"]))
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false)
   const [addDialogOpen, setAddDialogOpen] = useState(false)
   const [selectedUsers, setSelectedUsers] = useState<Set<string>>(new Set())
@@ -78,6 +78,7 @@ export default function AdminUsersPage() {
   const [selectedBillingInterval, setSelectedBillingInterval] = useState<string>("monthly")
   const [isActivating, setIsActivating] = useState(false)
   const [isSuspending, setIsSuspending] = useState(false)
+  const [isResuming, setIsResuming] = useState(false)
   const hasCheckedAdmin = useRef(false)
   
   // Pagination state
@@ -158,6 +159,19 @@ export default function AdminUsersPage() {
       showToast(error.message || "Failed to suspend user", "error")
     } finally {
       setIsSuspending(false)
+    }
+  }
+
+  const handleResume = async (userId: string) => {
+    setIsResuming(true)
+    try {
+      await resumeUser(userId)
+      showToast("User resumed; subscription is active again.", "success")
+      fetchUsers()
+    } catch (error: any) {
+      showToast(error.message || "Failed to resume user", "error")
+    } finally {
+      setIsResuming(false)
     }
   }
 
@@ -551,6 +565,7 @@ export default function AdminUsersPage() {
                   <TableHead>Status</TableHead>
                   <TableHead>Subscription</TableHead>
                   <TableHead>Package</TableHead>
+                  <TableHead>Next billing</TableHead>
                   <TableHead>Created</TableHead>
                   <TableHead>Last sign in</TableHead>
                   <TableHead>Actions</TableHead>
@@ -593,16 +608,28 @@ export default function AdminUsersPage() {
                         textColor = "text-yellow-500"
                         borderColor = "border-yellow-500/20"
                         break
+                      case "scheduled_for_cancellation":
+                        bgColor = "bg-amber-500/10"
+                        textColor = "text-amber-500"
+                        borderColor = "border-amber-500/20"
+                        break
                       default:
                         bgColor = "bg-gray-500/10"
                         textColor = "text-gray-500"
                         borderColor = "border-gray-500/20"
                     }
 
+                    const label = statusValue === "scheduled_for_cancellation" ? "Scheduled for cancellation" : statusValue
+                    const dateStr = statusValue === "scheduled_for_cancellation" && userItem.cancellationScheduledAt
+                      ? new Date(userItem.cancellationScheduledAt).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })
+                      : null
                     return (
-                      <Badge className={`${className} ${bgColor} ${textColor} ${borderColor}`}>
-                        {statusValue}
-                      </Badge>
+                      <span className="flex flex-col gap-0.5">
+                        <Badge className={`${className} ${bgColor} ${textColor} ${borderColor}`}>
+                          {label}
+                        </Badge>
+                        {dateStr && <span className="text-xs text-muted-foreground">{dateStr}</span>}
+                      </span>
                     )
                   }
 
@@ -617,6 +644,11 @@ export default function AdminUsersPage() {
                         bgColor = "bg-amber-500/10"
                         textColor = "text-amber-500"
                         borderColor = "border-amber-500/20"
+                        break
+                      case "early adopter":
+                        bgColor = "bg-teal-500/10"
+                        textColor = "text-teal-500"
+                        borderColor = "border-teal-500/20"
                         break
                       case "starter":
                         bgColor = "bg-blue-500/10"
@@ -664,6 +696,11 @@ export default function AdminUsersPage() {
                       </TableCell>
                       <TableCell className="capitalize">{userItem.subscription || "trial"}</TableCell>
                       <TableCell>{getPackageBadge(userItem.package)}</TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {userItem.nextBillingDate
+                          ? new Date(userItem.nextBillingDate).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+                          : "—"}
+                      </TableCell>
                       <TableCell>{new Date(userItem.createdAt).toLocaleDateString()}</TableCell>
                       <TableCell className="text-muted-foreground whitespace-nowrap">
                         {userItem.lastSignInAt
@@ -697,13 +734,23 @@ export default function AdminUsersPage() {
                               <Play className="h-4 w-4 mr-2" />
                               Activate
                             </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => handleSuspend(userItem.id)}
-                              disabled={isSuspending}
-                            >
-                              <Pause className="h-4 w-4 mr-2" />
-                              Suspend
-                            </DropdownMenuItem>
+                            {userItem.status === "on_hold" ? (
+                              <DropdownMenuItem
+                                onClick={() => handleResume(userItem.id)}
+                                disabled={isResuming}
+                              >
+                                <RotateCcw className="h-4 w-4 mr-2" />
+                                Resume
+                              </DropdownMenuItem>
+                            ) : (
+                              <DropdownMenuItem
+                                onClick={() => handleSuspend(userItem.id)}
+                                disabled={isSuspending}
+                              >
+                                <Pause className="h-4 w-4 mr-2" />
+                                Suspend
+                              </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem
                               className="text-destructive"
                               onClick={() => {
@@ -783,6 +830,7 @@ export default function AdminUsersPage() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="early_adopter">Early Adopter</SelectItem>
                   <SelectItem value="starter">Starter</SelectItem>
                   <SelectItem value="growth">Growth</SelectItem>
                   <SelectItem value="business">Business</SelectItem>

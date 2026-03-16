@@ -5,7 +5,7 @@ import { checkUsageLimit } from "./usage"
 
 export interface SubscriptionStatus {
   subscriptionType: SubscriptionType
-  subscriptionStatus: "active" | "expired" | "cancelled" | "past_due"
+  subscriptionStatus: "active" | "expired" | "cancelled" | "past_due" | "scheduled_for_cancellation"
   trialEndDate: string | null
   isTrialActive: boolean
   isTrialExpired: boolean
@@ -17,7 +17,7 @@ export async function getSubscriptionStatus(userId: string): Promise<Subscriptio
   
   const { data: userProfile, error } = await supabase
     .from("user_profiles")
-    .select("subscription_type, subscription_status, trial_end_date, has_ever_had_paid_subscription, is_admin, website_scans_used, website_leads_used, client_scans_used, client_leads_used, ai_insights_used, dodo_subscription_id")
+    .select("subscription_type, subscription_status, trial_end_date, has_ever_had_paid_subscription, is_admin, website_scans_used, website_leads_used, client_scans_used, client_leads_used, ai_insights_used, dodo_subscription_id, cancellation_scheduled_at")
     .eq("user_id", userId)
     .single()
 
@@ -98,7 +98,14 @@ export async function getSubscriptionStatus(userId: string): Promise<Subscriptio
   }
   
   const subscriptionType = (rawSubscriptionType === "trial" ? "starter" : rawSubscriptionType) as SubscriptionType
-  const subscriptionStatus = userProfile.subscription_status || "active"
+  let subscriptionStatus = (userProfile.subscription_status || "active") as SubscriptionStatus["subscriptionStatus"]
+  // Represent \"scheduled for cancellation\" as active + cancellation_scheduled_at set
+  if (
+    subscriptionStatus === "active" &&
+    userProfile.cancellation_scheduled_at
+  ) {
+    subscriptionStatus = "scheduled_for_cancellation"
+  }
   const hasEverHadPaid = !!userProfile.has_ever_had_paid_subscription
   // Once they've paid, never show trial (so upgrade-from-trial and webhook both reflect correctly)
   const trialEndDate =
@@ -114,21 +121,36 @@ export async function getSubscriptionStatus(userId: string): Promise<Subscriptio
   const isTrialActive =
     subscriptionType === "starter" && trialEndDate ? new Date(trialEndDate) > new Date() : false
 
-  // Admins get unlimited limits
-  const limits = isAdmin 
-    ? {
-        websiteScansPerMonth: Infinity,
-        websiteMaxLeadsPerScan: Infinity,
-        websiteMaxLeadsPerMonth: Infinity,
-        websiteMaxApiCallsPerScan: Infinity,
-        clientScansPerMonth: Infinity,
-        clientMaxLeadsPerScan: Infinity,
-        clientMaxLeadsPerMonth: Infinity,
-        clientMaxApiCallsPerScan: Infinity,
-        aiInsightsPerMonth: "unlimited" as const,
-        subscriptionType: "business" as SubscriptionType
-      }
-    : getUsageLimits(subscriptionType, trialEndDate)
+  // Cancelled/expired = no usage. Scheduled_for_cancellation keeps full/trial access until period end.
+  const zeroLimits = {
+    websiteScansPerMonth: 0,
+    websiteMaxLeadsPerScan: 0,
+    websiteMaxLeadsPerMonth: 0,
+    websiteMaxApiCallsPerScan: 0,
+    clientScansPerMonth: 0,
+    clientMaxLeadsPerScan: 0,
+    clientMaxLeadsPerMonth: 0,
+    clientMaxApiCallsPerScan: 0,
+    aiInsightsPerMonth: 0 as const,
+    subscriptionType,
+  }
+  const limits =
+    subscriptionStatus === "cancelled" || subscriptionStatus === "expired"
+      ? zeroLimits
+      : isAdmin
+        ? {
+            websiteScansPerMonth: Infinity,
+            websiteMaxLeadsPerScan: Infinity,
+            websiteMaxLeadsPerMonth: Infinity,
+            websiteMaxApiCallsPerScan: Infinity,
+            clientScansPerMonth: Infinity,
+            clientMaxLeadsPerScan: Infinity,
+            clientMaxLeadsPerMonth: Infinity,
+            clientMaxApiCallsPerScan: Infinity,
+            aiInsightsPerMonth: "unlimited" as const,
+            subscriptionType: "business" as SubscriptionType,
+          }
+        : getUsageLimits(subscriptionType, trialEndDate)
 
   return {
     subscriptionType,
@@ -165,8 +187,8 @@ export async function checkCanPerformAction(
 
   const status = await getSubscriptionStatus(userId)
 
-  // Check if subscription is active
-  if (status.subscriptionStatus !== "active") {
+  // Check if subscription is active (including scheduled_for_cancellation – they keep access until period end)
+  if (status.subscriptionStatus !== "active" && status.subscriptionStatus !== "scheduled_for_cancellation") {
     return {
       allowed: false,
       reason: status.isTrialExpired 

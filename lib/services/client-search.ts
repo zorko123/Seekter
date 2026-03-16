@@ -239,9 +239,10 @@ interface ClientSearchOptions {
 
 /**
  * Search for businesses using Google Maps Places API (single page)
- * Returns results from one API call and indicates if more pages are available
+ * Returns results from one API call and indicates if more pages are available.
+ * Exported for "load more" so we continue from pageToken without duplicates.
  */
-async function searchClientsGoogleMapsPage(
+export async function searchClientsGoogleMapsPage(
   criteria: SearchCriteria,
   options: ClientSearchOptions,
   pageToken?: string | null
@@ -588,7 +589,7 @@ export class NoLeadsFoundError extends Error {
 export async function searchClientsGoogleMaps(
   criteria: SearchCriteria,
   options: ClientSearchOptions
-): Promise<{ results: ClientLead[]; apiCallsUsed: number }> {
+): Promise<{ results: ClientLead[]; apiCallsUsed: number; nextPageToken: string | null }> {
   // Clear rejected leads buffer for new search
   clearRejectedClientLeads()
 
@@ -652,11 +653,11 @@ export async function searchClientsGoogleMaps(
     throw new NoLeadsFoundError(`No leads found after ${reason}. All results were filtered or rejected. Please adjust your search criteria or navigate to lead navigation.`)
   }
 
-  // Return only the requested number of results
+  // Return only the requested number of results; include nextPageToken for "load more" (no duplicates)
   const finalResults = allResults.slice(0, maxResults)
-  console.log(`[Client Search] Search complete: returning ${finalResults.length} leads (requested ${maxResults}), used ${apiCallCount} API calls`)
+  console.log(`[Client Search] Search complete: returning ${finalResults.length} leads (requested ${maxResults}), used ${apiCallCount} API calls, hasMore: ${!!pageToken}`)
   
-  return { results: finalResults, apiCallsUsed: apiCallCount }
+  return { results: finalResults, apiCallsUsed: apiCallCount, nextPageToken: pageToken || null }
 }
 
 /**

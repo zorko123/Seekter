@@ -29,6 +29,7 @@ export function getAllowedAiModelsForPlan(
 ): AIModel[] {
   if (isAdmin) return [...ALL_MODELS]
   switch (plan) {
+    case "early_adopter":
     case "starter":
       return [...STARTER_MODELS]
     case "growth":
