@@ -6,7 +6,7 @@
     },
     {
       "path": "/api/cron/apply-scheduled-downgrades",
-      "schedule": "0 * * * *"
+      "schedule": "0 3 * * *"
     }
   ]
 }
